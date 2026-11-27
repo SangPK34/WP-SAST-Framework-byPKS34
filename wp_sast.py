@@ -30,6 +30,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 import scan_surface  # noqa: E402
 import verify_handoff  # noqa: E402
 import wp_discovery  # noqa: E402
+import llm_triage  # noqa: E402
 
 
 def _format_display_path(path: Path, base: Path | None = None) -> str:
@@ -220,6 +221,17 @@ def cmd_cvss(args: argparse.Namespace) -> int:
     return rc
 
 
+def cmd_triage(args: argparse.Namespace) -> int:
+    """Run headless 2-stage LLM triage (dataflow-tracer -> devils-advocate -> verify_handoff)."""
+    return llm_triage.run_triage(
+        args.target,
+        dry_run=args.dry_run,
+        max_candidates=args.max_candidates,
+        source_root_override=args.source_root,
+        workspace=args.workspace,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     ws_parent = argparse.ArgumentParser(add_help=False)
     ws_parent.add_argument(
@@ -312,6 +324,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_cvss.add_argument("vectors", nargs="+", metavar="VECTOR", help="One or more CVSS v3.1 vector strings.")
     p_cvss.set_defaults(func=cmd_cvss)
+
+    # 6. triage
+    p_tri = subparsers.add_parser(
+        "triage",
+        parents=[ws_parent],
+        help="Run headless 2-stage LLM triage (tracer -> devils-advocate -> ground-truth verifier).",
+    )
+    p_tri.add_argument("target", help="Path to state/<slug> dir, surface_map.json, raw_candidates.json, or plugin dir.")
+    p_tri.add_argument("--dry-run", action="store_true", help="Inspect skill routing and prompt bundle sizes offline without an API key.")
+    p_tri.add_argument("--max-candidates", type=int, default=3, help="Maximum P0/P1 entry points to process (default: 3).")
+    p_tri.add_argument("--source-root", help="Optional plugin source directory override.")
+    p_tri.set_defaults(func=cmd_triage)
 
     return parser
 

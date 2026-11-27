@@ -10,3 +10,4 @@ jobs:
           python-version: "3.11"
       - run: python -m unittest discover -s tests -v
       - run: python wp_sast.py demo
+      - run: python wp_sast.py triage examples/state/demo-booking-portal --dry-run

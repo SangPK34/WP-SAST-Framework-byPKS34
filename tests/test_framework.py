@@ -18,6 +18,7 @@ import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -27,6 +28,7 @@ for _p in (str(REPO_ROOT), str(SCRIPTS_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import llm_triage  # noqa: E402
 import scan_surface  # noqa: E402
 import verify_handoff  # noqa: E402
 import wp_discovery  # noqa: E402
@@ -597,6 +599,61 @@ class TestUnifiedCliWpSast(unittest.TestCase):
         with contextlib.redirect_stderr(err_buf):
             rc_bad = wp_sast.main(["cvss", "CVSS:3.1/BAD_VECTOR"])
         self.assertEqual(rc_bad, 1)
+
+    def test_27b_cli_triage_dry_run_offline(self) -> None:
+        old_key = os.environ.pop("LLM_API_KEY", None)
+        try:
+            out_buf = io.StringIO()
+            with contextlib.redirect_stdout(out_buf):
+                rc = wp_sast.main(["triage", str(DEMO_STATE_DIR), "--dry-run", "--max-candidates", "2"])
+        finally:
+            if old_key is not None:
+                os.environ["LLM_API_KEY"] = old_key
+        self.assertEqual(rc, 0)
+        txt = out_buf.getvalue()
+        self.assertIn("[DRY-RUN] demo-booking-portal :: EP-001", txt)
+        self.assertIn("skills/hunt-idor-bac/SKILL.md", txt)
+        self.assertIn("skills/hunt-sqli/SKILL.md", txt)
+
+    def test_27c_llm_triage_mocked_two_stage_pipeline_verifies_on_disk(self) -> None:
+        sample_trace = json.loads((DEMO_STATE_DIR / "traces" / "EP-001.trace.json").read_text(encoding="utf-8"))
+        sample_verdict = json.loads((DEMO_STATE_DIR / "verdicts" / "EP-001.verdict.json").read_text(encoding="utf-8"))
+        # Intentionally perturb score to confirm llm_triage recalculates CVSS v3.1 before verify_handoff
+        sample_verdict["cvss_recalc"]["score"] = 0.0
+
+        responses = [
+            json.dumps({"choices": [{"message": {"content": "```json\n" + json.dumps(sample_trace) + "\n```"}}]}).encode("utf-8"),
+            json.dumps({"choices": [{"message": {"content": json.dumps(sample_verdict)}}]}).encode("utf-8"),
+        ]
+
+        class _FakeHTTPResp:
+            def __init__(self, payload: bytes) -> None:
+                self._payload = payload
+
+            def read(self) -> bytes:
+                return self._payload
+
+            def __enter__(self) -> "_FakeHTTPResp":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("urllib.request.urlopen", side_effect=[_FakeHTTPResp(r) for r in responses]):
+                with mock.patch.dict(os.environ, {"LLM_API_KEY": "test-local-token", "LLM_MODEL": "mock-model"}):
+                    out_buf = io.StringIO()
+                    with contextlib.redirect_stdout(out_buf):
+                        rc = wp_sast.main(["triage", str(DEMO_STATE_DIR), "--max-candidates", "1", "--workspace", tmp])
+            self.assertEqual(rc, 0)
+            written_verdict = Path(tmp) / "state" / "demo-booking-portal" / "verdicts" / "EP-001.verdict.json"
+            self.assertTrue(written_verdict.is_file())
+            v_data = json.loads(written_verdict.read_text(encoding="utf-8"))
+            self.assertEqual(v_data["cvss_recalc"]["score"], 6.5)
+
+    def test_27d_llm_triage_module_stays_within_210_lines(self) -> None:
+        line_count = len((SCRIPTS_DIR / "llm_triage.py").read_text(encoding="utf-8").splitlines())
+        self.assertLessEqual(line_count, 210, f"llm_triage.py has {line_count} lines (> 210 limit)")
 
 
 class TestPortabilityAndCleanPaths(unittest.TestCase):
