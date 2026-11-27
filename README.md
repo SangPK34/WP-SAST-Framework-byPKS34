@@ -13,9 +13,11 @@
 
 ## Background & Real-World Track Record
 
-This repository is a **sanitized open-source release** extracted from an internal security auditing toolkit—which is why the public Git history starts cleanly at `v1.0` after removing local plugin mirrors, private triage logs, and vendor disclosure reports.
+This repository is a **sanitized open-source release** extracted from an internal security auditing toolkit—which is why the public Git history starts cleanly at `v1.0` after removing local plugin mirrors, private triage state, and embargoed vendor advisories.
 
-The underlying scanner rules, nonce-exposure correlator, cross-version diffing workflow, and false-positive filters (`FP-01` through `FP-08`) were iteratively refined across hundreds of live WordPress.org plugin reviews, contributing to a **Top 17 Security Researcher ranking on the Patchstack Leaderboard (2026 — 250 XP)**.
+The scanner rules, 2-pass OOP guard resolver, nonce-exposure correlator, cross-version diffing workflow, and false-positive filters (`FP-01` through `FP-08`) were refined across hundreds of live WordPress plugin audits, contributing to a **[Top #13 Security Researcher](https://patchstack.com/database/researchers/c1b89b9b-5710-4382-9bde-4ff99ac43980)** ranking on the Patchstack Leaderboard (**Nov 2026 — 341.99 XP, 31 validated vulnerability reports**, including widely deployed plugins with **1,000,000+ active installations**).
+
+In strict compliance with **Responsible Disclosure**, vulnerability reports awaiting vendor patches or public disclosure windows are excluded from this repository. Reviewers can independently verify the research record on the public [Patchstack Researcher Profile](https://patchstack.com/database/researchers/c1b89b9b-5710-4382-9bde-4ff99ac43980), which links bi-directionally back to GitHub (`SangPK34`).
 
 ---
 
@@ -42,15 +44,16 @@ python wp_sast.py cvss "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
 
 ## Real-World Performance Benchmarks
 
-Measured with Python `3.11.9` (single-threaded standard library execution) via `python wp_sast.py scan <slug> --download --quiet`. Full methodology and reproduction notes are documented in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md):
+Measured with Python `3.11.9` (single-threaded standard library execution) via `python wp_sast.py scan <slug> --download --quiet`. Full methodology, cross-file OOP guard metrics, and reproduction commands are documented in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md):
 
 | WordPress.org Plugin | PHP Files | Non-Min JS Files | PHP LOC | Local Static Scan | Download + Extract + Scan | Hooks / Routes Found | `P0` / `P1` Queued | `P3` Admin Guard Suppressed | Sink Hotspots |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`contact-form-7`** (`v6.2.6`) | 89 | 6 | 24,690 | **1.61 s** | 5.66 s | 23 | 6 / 17 | 0 | 25 |
-| **`wp-statistics`** (`v14.17.0`) | 741 | 73 | 99,579 | **8.62 s** | 16.42 s | 64 | 17 / 47 | 0 | 116 |
-| **`elementor`** (`v4.4.2`) | 1,909 | 322 | 283,254 | **24.65 s** | 32.39 s | 220 | 39 / 155 | **23** | 216 |
+| **`contact-form-7`** (`v6.2.6`) | 89 | 6 | 24,690 | **1.42 s** | 5.55 s | 23 | 5 / 16 | **2** | 24 |
+| **`wp-statistics`** (`v14.17.0`, default) | 741 | 73 | 99,579 | **7.98 s** | 13.49 s | 64 | 17 / 47 | 0 | 116 |
+| **`wp-statistics`** (`+ --auth-helpers User::Access`) | 741 | 73 | 99,579 | **7.98 s** | — | 64 | 17 / 39 | **8** | 116 |
+| **`elementor`** (`v4.4.2`) | 1,909 | 322 | 283,254 | **22.29 s** | 29.89 s | 220 | 36 / 149 | **33** | 214 |
 
-*Note on `P3` suppression:* `elementor` handlers with direct `current_user_can('manage_options')` checks (`23` routes) are suppressed automatically at Stage 1, whereas `wp-statistics` wraps capability checks inside custom option-backed helper classes—so Stage 1 conservatively leaves those `47` routes in `P1` for Stage 2 (`surface-mapper`) inspection rather than risking a false negative.
+*Note on 2-Pass OOP Guard Resolution & `--auth-helpers`:* On `elementor` and `contact-form-7`, Pass 2 automatically suppresses `33` and `2` admin/editor-guarded routes (`P3_LIKELY_ADMIN_GUARDED`), including inherited PSR-4 controller permission callbacks (`Controller::get_permission_callback`) across files. On `wp-statistics`, where capabilities are fetched dynamically from database options inside `User::Access()`, zero-config mode stays conservative (`P3=0`) to avoid false negatives, while supplying `--auth-helpers User::Access` resolves `8` cross-file guarded endpoints immediately.
 
 ---
 
@@ -59,7 +62,7 @@ Measured with Python `3.11.9` (single-threaded standard library execution) via `
 | Subcommand | Example | Description |
 |---|---|---|
 | `demo` | `python wp_sast.py demo` | Runs an offline end-to-end scan, `v1.0.0 -> v1.1.0` patch diff, and ground-truth verification on `demo-booking-portal`. |
-| `scan` | `python wp_sast.py scan ./my-plugin --diff-prev`<br/>`python wp_sast.py scan wp-statistics --download` | Scans a local directory—or downloads and safely extracts a WordPress.org plugin into `<workspace>/targets/`—writing `raw_candidates.json`. |
+| `scan` | `python wp_sast.py scan ./my-plugin --diff-prev`<br/>`python wp_sast.py scan ./corp-app --auth-helpers AuthGuard::requireAdmin` | Scans a local directory or WordPress.org `--download` slug into `<workspace>/targets/`, supporting `--auth-helpers` for custom enterprise RBAC wrappers. |
 | `verify` | `python wp_sast.py verify examples/state/demo-booking-portal` | Checks `surface_map/v1`, `trace/v1`, and `verdict/v1` schemas, verbatim `file:line:code` excerpts on disk, and FIRST.org CVSS v3.1 scores. |
 | `triage` | `python wp_sast.py triage examples/state/demo-booking-portal --dry-run` | Runs the headless 2-stage stdlib LLM orchestrator (`LLM_API_BASE` / `LLM_API_KEY` / `LLM_MODEL`) and validates outputs via `verify_handoff.py`. |
 | `discover` | `python wp_sast.py discover --focus bac --limit 15` | Queries the WordPress.org Plugin API concurrently (`balanced`, `mvdp`, `bac`, `xss`) and optionally ranks surface with `--sieve N`. |
@@ -103,8 +106,9 @@ flowchart TD
 
 ### Core Technical Mechanisms
 
-1. **Zero-Dependency PHP Lexical & Hook Slicer (`scripts/scan_surface.py`):**
+1. **Zero-Dependency PHP Lexical Slicer & 2-Pass OOP Guard Index (`scripts/scan_surface.py`):**
    - Tracks single/double-quoted strings, `//` / `#` / `/*...*/` comments, PHP 8 `#[Attributes]`, inline HTML mode switches (`?> ... <?php` / `<?=`), and Heredoc/Nowdoc blocks (`<<<SQL ... SQL;`) to compute `(start_line, end_line, func_name)` spans without bleeding across adjacent methods.
+   - Builds a 2-pass project-wide class inheritance (`extends`) and guard-helper summary (`OopGuardIndex`, up to 3 hops) to resolve inherited REST `permission_callback` methods, cross-file static/instance guard helpers, and `--auth-helpers` enterprise RBAC wrappers while recording `"guard_resolved_via"` provenance.
    - Folds multi-line PSR-12 statements (`$wpdb->get_results(...)`, `register_rest_route(...)`), unrolls `foreach` hook registration loops, and follows up to 45 2-hop callees per entry point.
 2. **Broken Access Control (BAC) & Nonce-Leak Correlation:**
    - Indexes `wp_create_nonce` / `wp_nonce_field` calls rendered on `wp_enqueue_scripts`, `wp_footer`, shortcodes, blocks, or unguarded `admin_enqueue_scripts` hooks, then flags AJAX/REST handlers that verify those frontend-obtainable nonces without checking `current_user_can()`, or that rely solely on `is_admin()` (which returns `true` on `admin-ajax.php` for unauthenticated requests).
@@ -120,11 +124,11 @@ flowchart TD
 
 ## Known Limitations & Design Trade-offs
 
-Choosing a pure-Python lexical slicer instead of `nikic/php-parser` (requires a PHP CLI runtime) or `tree-sitter` (requires compiled C extensions) was a deliberate trade-off to keep installation friction at zero and sustain ~11.5K PHP LOC/second when triaging large batches of plugins. Engineers extending or evaluating this tool should note its static boundaries:
+Choosing a pure-Python lexical slicer instead of `nikic/php-parser` (requires a PHP CLI runtime) or `tree-sitter` (requires compiled C extensions) was a deliberate trade-off to keep installation friction at zero and sustain ~12.7K PHP LOC/second when triaging large batches of plugins. Engineers extending or evaluating this tool should note its static boundaries:
 
-- **Dynamic Dispatch & Service Containers:** Variable method calls (`$controller->$method()`), `__call` magic routers, and dependency-injection container bindings cannot be resolved statically by 2-hop function-name matching.
-- **Multi-File Inheritance & Trait Resolution:** Callback resolution matches same-file methods and class-name hints rather than building a full PSR-4 inheritance graph; verifying overridden methods across parent/child classes relies on the Stage 2/3 agent reading the referenced class files.
-- **Custom Authorization Wrappers:** Stage 1 only auto-suppresses handlers (`P3_LIKELY_ADMIN_GUARDED`) when it sees standard WordPress capability primitives (`manage_options`, `activate_plugins`, etc.). Plugins using custom permission managers remain queued in `P1` until verified by `surface-mapper` or a human reviewer.
+- **Dynamic Runtime Dispatch & Service Containers:** Static `extends` class hierarchies and cross-file authorization helpers (up to 3 inheritance/call hops) are resolved in Pass 2, whereas runtime variable dispatch (`$container->get($service)->$method()`), `__call` magic routers, and dynamically bound closures still require Stage 2/3 agentic code reading.
+- **Database-Driven RBAC Without `--auth-helpers`:** Pass 1 only auto-trusts helper methods that enforce concrete WordPress admin/editor capabilities (`manage_options`, `edit_pages`, `is_super_admin()`, etc.)—never helpers that merely check `check_ajax_referer()` or `is_admin()`. For enterprise systems or plugins whose RBAC manager reads capability names dynamically from database tables or SSO claims, pass `--auth-helpers ClassName::method,func_name` explicitly; otherwise those routes remain conservatively queued in `P1`.
+- **Deep Inheritance Beyond 3 Hops & Dynamic Traits:** Inheritance and helper propagation are bounded to 3 hops to keep project-wide indexing fast and cycle-free on 250K+ LOC codebases.
 - **Large Frontend Bundles:** To keep scan times predictable on page-builder plugins, minified `*.min.js` files and unminified JS bundles larger than `260 KB` are skipped during the client-side DOM sink scan.
 
 ---
@@ -133,7 +137,7 @@ Choosing a pure-Python lexical slicer instead of `nikic/php-parser` (requires a 
 
 The included synthetic fixture (`examples/targets/demo-booking-portal/`, 179 lines of PHP + JS) exercises four representative cases (`EP-001` leaked-nonce `update_option` BAC, `EP-002` multi-line unquoted `esc_sql` + `ORDER BY` SQLi, `ajax_purge_logs` `P3` admin-guarded control, and `EP-003` unpatched sibling `ajax_bulk_delete_bookings` vs `v1.0.0`).
 
-Run the full 35-test standard-library unit, CLI, mock-triage, and path-portability suite offline:
+Run the full 39-test standard-library unit, OOP guard-resolution, CLI, mock-triage, and path-portability suite offline:
 
 ```bash
 python -m unittest discover -s tests -v
