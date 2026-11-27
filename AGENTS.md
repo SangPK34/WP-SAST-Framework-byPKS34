@@ -14,7 +14,7 @@ This repository implements an **Evidence-First WordPress Static Application Secu
 
 | Stage | Component / Agent | Spec / Script | Artifact Produced | Core Responsibility |
 |---|---|---|---|---|
-| **Stage 1** | Deterministic Pre-Scanner | `scripts/scan_surface.py` | `state/<slug>/raw_candidates.json` | AST-lite brace-counted PHP function span indexing, PSR-12 multi-line statement folding, BAC/nonce-leak correlation, bottom-up sink detection, and `--diff-prev` sibling analysis. |
+| **Stage 1** | Deterministic Pre-Scanner | `scripts/scan_surface.py` | `state/<slug>/raw_candidates.json` | Zero-dependency PHP lexical & hook slicing, PSR-12 multi-line statement folding, BAC/nonce-leak correlation, bottom-up sink detection, and `--diff-prev` cross-version patch diffing. |
 | **Stage 2** | `surface-mapper` | `agents/surface-mapper.md` | `state/<slug>/surface_map.json` | Maps reachable unprivileged/low-privilege entry points (`P0`/`P1`) vs. verified capability-guarded endpoints (`skipped[]`), enforcing 100% hotspot file coverage. |
 | **Stage 3** | `dataflow-tracer` | `agents/dataflow-tracer.md` | `state/<slug>/traces/<EP-ID>.trace.json` | Traces untrusted inputs past internal `$this->` / `self::` wrappers down to native PHP/WordPress execution primitives, recording sanitizers, implicit guards, and 4 mandatory pivot checks. |
 | **Stage 4** | `devils-advocate` | `agents/devils-advocate.md` | `state/<slug>/verdicts/<EP-ID>.verdict.json` | Challenges every `"vulnerable"` trace across `>= 3` independent falsification layers, evaluates the 7-Question Triage Gate (`Q1`–`Q7`), and verifies FIRST.org CVSS v3.1 mathematics. |
@@ -64,5 +64,5 @@ To maintain high signal-to-noise precision in Application Security QA, both `dat
    Never terminate a `flow[]` trace at an internal `$this->method()`, `self::method()`, or `static::method()` wrapper. Always trace into the concrete native PHP/WordPress execution primitive (`$wpdb->get_results`, `update_option`, `unlink`, `innerHTML`, etc.).
 3. **Nonce-Source Proof Law:**
    Marking a WordPress nonce check (`check_ajax_referer` / `wp_verify_nonce`) as `"effective": false` requires citing the exact `nonce_source` (`file`, `line`, `code`) proving where `wp_create_nonce` or `wp_nonce_field` exposes that token to an unprivileged caller.
-4. **Evidence-First Key Ordering:**
-   In `trace/v1` and `verdict/v1`, all evidence arrays (`flow[]`, `sanitizers_seen[]`, `guards_seen[]`, `wp_implicit_checks`, `pivot_checks`, `triage_gate`, `verification_layers[]`) must appear **before** `verdict` and `cvss` / `cvss_recalc` to prevent premature autoregressive verdict lock-in.
+4. **Evidence-Before-Verdict Key Ordering:**
+   In `trace/v1` and `verdict/v1`, all evidence arrays (`flow[]`, `sanitizers_seen[]`, `guards_seen[]`, `wp_implicit_checks`, `pivot_checks`, `triage_gate`, `verification_layers[]`) must appear **before** `verdict` and `cvss` / `cvss_recalc` so concrete code lines and permission checks are written out before the final conclusion.
