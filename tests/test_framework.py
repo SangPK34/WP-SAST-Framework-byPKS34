@@ -142,6 +142,71 @@ class TestPhpParserAndStatementEngines(unittest.TestCase):
         ]
         self.assertFalse(scan_surface._has_top_level_terminating_admin_guard(weak_is_admin_fn, 4))
 
+    def test_05b_span_slicer_handles_inline_html_mode_switches(self) -> None:
+        php_src = [
+            "<?php",
+            "function render_widget_box( $title ) {",
+            "    if ( ! empty( $title ) ) { // inline close ?>",
+            '        <div class="widget" data-json="{unbalanced">',
+            "            <style>.widget { display: block; }</style>",
+            "            <script>function clientOnly() { if (true) {</script>",
+            "            <?= esc_html( $title ) ?>",
+            "        </div>",
+            "    <?php }",
+            "    return true;",
+            "}",
+            "function sibling_after_html() {",
+            "    return 1;",
+            "}",
+        ]
+        spans = scan_surface._compute_php_func_spans(php_src)
+        by_name = {name: (start, end) for start, end, name in spans}
+        self.assertNotIn("clientOnly", by_name)
+        self.assertEqual(by_name["render_widget_box"], (2, 11))
+        self.assertEqual(by_name["sibling_after_html"], (12, 14))
+
+    def test_05c_span_slicer_handles_alternative_colon_endif_syntax(self) -> None:
+        php_src = [
+            "<?php",
+            "function render_notice_list( $ok, $rows ) {",
+            "    if ( $ok ):",
+            "        foreach ( $rows as $row ): ?>",
+            '            <li data-meta="{raw_open"><?php echo esc_html( $row ); ?></li>',
+            "        <?php endforeach;",
+            "    endif;",
+            "}",
+            "function after_alt_syntax() {",
+            "    return false;",
+            "}",
+        ]
+        spans = scan_surface._compute_php_func_spans(php_src)
+        by_name = {name: (start, end) for start, end, name in spans}
+        self.assertEqual(by_name["render_notice_list"], (2, 8))
+        self.assertEqual(by_name["after_alt_syntax"], (9, 11))
+
+    def test_05d_span_slicer_handles_heredoc_and_nowdoc_blocks(self) -> None:
+        php_src = [
+            "<?php",
+            "function build_reporting_query( $tbl ) {",
+            "    $sql = <<<SQL",
+            "        SELECT * FROM {$tbl}",
+            "        WHERE note = 'unbalanced quote { and ?> fake close'",
+            "    SQL;",
+            "    $tmpl = <<<'NOWDOC'",
+            '        function not_a_func() { return "{still_inside";',
+            "NOWDOC;",
+            "    return array( $sql, $tmpl );",
+            "}",
+            "function after_heredoc() {",
+            "    return 200;",
+            "}",
+        ]
+        spans = scan_surface._compute_php_func_spans(php_src)
+        by_name = {name: (start, end) for start, end, name in spans}
+        self.assertNotIn("not_a_func", by_name)
+        self.assertEqual(by_name["build_reporting_query"], (2, 11))
+        self.assertEqual(by_name["after_heredoc"], (12, 14))
+
 
 class TestDemoBookingPortalScanAndDiff(unittest.TestCase):
     """Integration tests on examples/targets/demo-booking-portal & examples/prev/demo-booking-portal."""

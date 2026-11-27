@@ -418,25 +418,50 @@ def rel_posix(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
-def _strip_php_comments_and_strings_line(
+HEREDOC_OPEN_RE = re.compile(
+    r"^<<<[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|\"([A-Za-z_][A-Za-z0-9_]*)\"|([A-Za-z_][A-Za-z0-9_]*))[ \t\r]*$"
+)
+
+
+def _scan_php_structural_line(
     line: str,
-    in_block_comment: bool,
+    in_block_comment: bool = False,
     in_str: str | None = None,
-) -> tuple[str, bool, str | None]:
-    """Replace strings with quote markers and strip //, #, /*...*/ comments while preserving { } ( ) ; tokens."""
+    in_php: bool = True,
+    heredoc_id: str | None = None,
+) -> tuple[str, bool, str | None, bool, str | None]:
+    """Strip inline HTML (`?>...<?php`), heredoc/nowdoc bodies, string contents, and comments while keeping PHP structural tokens."""
     out: list[str] = []
     i = 0
     n = len(line)
+
+    if heredoc_id is not None:
+        m_close = re.match(rf"^[ \t]*{re.escape(heredoc_id)}(?![A-Za-z0-9_])", line)
+        if not m_close:
+            return "", in_block_comment, in_str, in_php, heredoc_id
+        i = m_close.end()
+        heredoc_id = None
+
     while i < n:
+        if not in_php:
+            m_open = re.search(r"<\?(?:php\b|=)", line[i:], re.IGNORECASE)
+            if not m_open:
+                return "".join(out), in_block_comment, in_str, False, heredoc_id
+            i += m_open.end()
+            in_php = True
+            out.append(" ")
+            continue
+
         if in_block_comment:
             end_c = line.find("*/", i)
             if end_c == -1:
-                return "".join(out), True, in_str
+                return "".join(out), True, in_str, in_php, heredoc_id
             i = end_c + 2
             in_block_comment = False
             continue
+
         ch = line[i]
-        if in_str:
+        if in_str is not None:
             if ch == "\\" and i + 1 < n:
                 i += 2
                 continue
@@ -445,17 +470,40 @@ def _strip_php_comments_and_strings_line(
                 out.append(ch)
             i += 1
             continue
+
         if ch in ("'", '"'):
             in_str = ch
             out.append(ch)
             i += 1
+        elif ch == "?" and i + 1 < n and line[i + 1] == ">":
+            in_php = False
+            out.append(" ")
+            i += 2
+        elif ch == "<" and line[i : i + 3] == "<<<":
+            m_hd = HEREDOC_OPEN_RE.match(line[i:])
+            if m_hd:
+                heredoc_id = m_hd.group(1) or m_hd.group(2) or m_hd.group(3)
+                out.append("''")
+                break
+            out.append(ch)
+            i += 1
         elif ch == "/" and i + 1 < n and line[i + 1] == "/":
+            close_idx = line.find("?>", i + 2)
+            if close_idx != -1:
+                in_php = False
+                i = close_idx + 2
+                continue
             break
         elif ch == "#":
             if i + 1 < n and line[i + 1] == "[":
                 out.append(ch)
                 i += 1
             else:
+                close_idx = line.find("?>", i + 1)
+                if close_idx != -1:
+                    in_php = False
+                    i = close_idx + 2
+                    continue
                 break
         elif ch == "/" and i + 1 < n and line[i + 1] == "*":
             in_block_comment = True
@@ -463,7 +511,24 @@ def _strip_php_comments_and_strings_line(
         else:
             out.append(ch)
             i += 1
-    return "".join(out), in_block_comment, in_str
+
+    return "".join(out), in_block_comment, in_str, in_php, heredoc_id
+
+
+def _strip_php_comments_and_strings_line(
+    line: str,
+    in_block_comment: bool,
+    in_str: str | None = None,
+) -> tuple[str, bool, str | None]:
+    """Replace strings with quote markers and strip //, #, /*...*/ comments while preserving { } ( ) ; tokens."""
+    cleaned, in_blk, in_s, _in_php, _hd = _scan_php_structural_line(
+        line,
+        in_block_comment=in_block_comment,
+        in_str=in_str,
+        in_php=True,
+        heredoc_id=None,
+    )
+    return cleaned, in_blk, in_s
 
 
 def _strip_line_comment_keep_code(
@@ -512,17 +577,32 @@ def _strip_line_comment_keep_code(
 
 
 def _compute_php_func_spans(lines: list[str]) -> list[tuple[int, int, str]]:
-    """Compute exact 1-based (start_line, end_line, func_name) spans via brace counting."""
+    """Compute exact 1-based (start_line, end_line, func_name) spans via lexical brace counting."""
     n = len(lines)
     clean_lines: list[str] = []
     in_blk = False
     in_str: str | None = None
+    in_php = True
+    for raw_probe in lines:
+        stripped_probe = raw_probe.lstrip()
+        if stripped_probe:
+            if stripped_probe.startswith("<") and not stripped_probe.startswith("<?"):
+                in_php = False
+            break
+
+    heredoc_id: str | None = None
     for ln in lines:
         if len(ln) > 4000:
             clean_lines.append("")
             in_str = None
             continue
-        cl, in_blk, in_str = _strip_php_comments_and_strings_line(ln, in_blk, in_str)
+        cl, in_blk, in_str, in_php, heredoc_id = _scan_php_structural_line(
+            ln,
+            in_block_comment=in_blk,
+            in_str=in_str,
+            in_php=in_php,
+            heredoc_id=heredoc_id,
+        )
         clean_lines.append(cl)
 
     fn_decls: list[tuple[int, int, str]] = []
@@ -826,21 +906,25 @@ def _has_top_level_terminating_admin_guard(fn_lines: list[str], sink_rel_offset:
     limit = min(len(fn_lines), sink_rel_offset + 1)
     in_blk = False
     in_str: str | None = None
+    in_php = True
+    heredoc_id: str | None = None
     body_opened = False
     brace_depth = 0
     positive_guard_depths: list[int] = []
 
     for idx0 in range(limit):
         raw_ln = fn_lines[idx0]
-        cl, in_blk, in_str = _strip_php_comments_and_strings_line(raw_ln, in_blk, in_str)
+        cl, in_blk, in_str, in_php, heredoc_id = _scan_php_structural_line(
+            raw_ln, in_blk, in_str, in_php, heredoc_id
+        )
         depth_at_line_start = brace_depth
 
-        if body_opened and depth_at_line_start == 1 and ADMIN_CAP_RE.search(raw_ln):
+        if body_opened and in_php and heredoc_id is None and depth_at_line_start == 1 and ADMIN_CAP_RE.search(raw_ln):
             lookahead = "\n".join(fn_lines[idx0 : min(len(fn_lines), idx0 + 7)])
             if FLOW_TERMINATOR_RE.search(lookahead):
                 return True
 
-        if body_opened and POSITIVE_ADMIN_CAP_RE.search(raw_ln) and not ADMIN_CAP_RE.search(raw_ln) and "if" in cl:
+        if body_opened and in_php and heredoc_id is None and POSITIVE_ADMIN_CAP_RE.search(raw_ln) and not ADMIN_CAP_RE.search(raw_ln) and "if" in cl:
             positive_guard_depths.append(depth_at_line_start + 1)
 
         for ch in cl:
@@ -865,13 +949,17 @@ def _has_top_level_terminating_elevated_guard(fn_lines: list[str], sink_rel_offs
     limit = min(len(fn_lines), sink_rel_offset + 1)
     in_blk = False
     in_str: str | None = None
+    in_php = True
+    heredoc_id: str | None = None
     body_opened = False
     brace_depth = 0
     positive_guard_depths: list[int] = []
 
     for idx0 in range(limit):
         raw_ln = fn_lines[idx0]
-        cl, in_blk, in_str = _strip_php_comments_and_strings_line(raw_ln, in_blk, in_str)
+        cl, in_blk, in_str, in_php, heredoc_id = _scan_php_structural_line(
+            raw_ln, in_blk, in_str, in_php, heredoc_id
+        )
         depth_at_line_start = brace_depth
 
         if body_opened and depth_at_line_start == 1 and ELEVATED_NON_SUB_NEG_CAP_RE.search(raw_ln):
