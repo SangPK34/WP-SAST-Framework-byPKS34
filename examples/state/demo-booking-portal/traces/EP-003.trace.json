@@ -1,0 +1,84 @@
+{
+  "schema": "trace/v1",
+  "entry_point_id": "EP-003",
+  "target": {
+    "slug": "demo-booking-portal",
+    "version": "1.1.0",
+    "source_root": "examples/targets/demo-booking-portal"
+  },
+  "flow": [
+    {
+      "step": 1,
+      "role": "source",
+      "file": "includes/class-booking-controller.php",
+      "line": 109,
+      "code": "$raw_ids   = isset( $_POST['booking_ids'] ) ? (array) wp_unslash( $_POST['booking_ids'] ) : array();",
+      "verified": true,
+      "note": "Authenticated Subscriber supplies arbitrary booking record IDs via $_POST['booking_ids']."
+    },
+    {
+      "step": 2,
+      "role": "transform",
+      "file": "includes/class-booking-controller.php",
+      "line": 110,
+      "code": "$clean_ids = array_filter( array_map( 'absint', $raw_ids ) );",
+      "verified": true,
+      "note": "absint() neutralizes SQLi on IDs, but performs zero capability or ownership verification."
+    },
+    {
+      "step": 3,
+      "role": "sink",
+      "file": "includes/class-booking-controller.php",
+      "line": 113,
+      "code": "$wpdb->query( \"DELETE FROM {$wpdb->prefix}demo_bookings WHERE id IN ({$id_list})\" );",
+      "verified": true,
+      "note": "Deletes arbitrary booking rows; unpatched sibling of ajax_delete_booking() from v1.1.0 patch diff."
+    }
+  ],
+  "sanitizers_seen": [
+    {
+      "fn": "absint",
+      "file": "includes/class-booking-controller.php",
+      "line": 110,
+      "effective": false,
+      "why": "Blocks SQL injection inside IN (...), but does not prevent unauthorized deletion of other users' bookings."
+    }
+  ],
+  "guards_seen": [
+    {
+      "kind": "nonce",
+      "file": "includes/class-booking-controller.php",
+      "line": 106,
+      "effective": false,
+      "why": "Verifies demo_booking_nonce, which is localized on public frontend pages for all visitors and Subscribers.",
+      "nonce_source": {
+        "file": "demo-booking-portal.php",
+        "line": 32,
+        "code": "wp_localize_script( 'demo-booking-widget', 'demoBookingCfg', array( 'nonce' => wp_create_nonce( 'demo_booking_nonce' ) ) );"
+      }
+    }
+  ],
+  "wp_implicit_checks": {
+    "wp_magic_quotes_status": "not_applicable_bac_delete",
+    "sink_uses_prepared_values": false,
+    "notes": "Integer IDs are cast via absint(), so defect is Broken Access Control (incomplete sibling fix), not SQLi."
+  },
+  "pivot_checks": {
+    "sibling_endpoints_checked": "Confirmed via --diff-prev 1.0.0: ajax_delete_booking (L89) added current_user_can('manage_options') in v1.1.0, leaving sibling ajax_bulk_delete_bookings (L105) unguarded.",
+    "param_source_drift": "No drift; $_POST['booking_ids'] flows directly into DELETE statement.",
+    "second_order_or_consumer": "Direct destructive DELETE on wp_demo_bookings table."
+  },
+  "bypass_conditions": "Subscriber obtains demoBookingCfg.nonce from frontend page and submits POST /wp-admin/admin-ajax.php?action=demo_bulk_delete_bookings&booking_ids[]=1.",
+  "prereqs": [
+    "Standard WordPress Subscriber account"
+  ],
+  "impact": "Authenticated Subscriber deletes arbitrary customer booking records (incomplete v1.1.0 security patch).",
+  "gaps": [],
+  "confidence": "high",
+  "verdict": "vulnerable",
+  "vuln_class": "broken_access_control",
+  "cvss": {
+    "score": 6.5,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N"
+  }
+}

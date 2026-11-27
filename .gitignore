@@ -1,0 +1,32 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Packaging / build artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Default CLI runtime workspace & legacy root scan directories
+# (examples/targets, examples/prev, and examples/state remain tracked!)
+workspace/
+/targets/
+/state/
+/prev/
+
+# OS / Editor metadata
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

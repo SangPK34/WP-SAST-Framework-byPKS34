@@ -1,0 +1,91 @@
+{
+  "schema": "trace/v1",
+  "entry_point_id": "EP-001",
+  "target": {
+    "slug": "demo-booking-portal",
+    "version": "1.1.0",
+    "source_root": "examples/targets/demo-booking-portal"
+  },
+  "flow": [
+    {
+      "step": 1,
+      "role": "source",
+      "file": "includes/class-booking-controller.php",
+      "line": 27,
+      "code": "$role  = isset( $_POST['auto_approve_role'] ) ? sanitize_key( wp_unslash( $_POST['auto_approve_role'] ) ) : 'subscriber';",
+      "verified": true,
+      "note": "Authenticated Subscriber supplies auto_approve_role and notification_email via admin-ajax.php."
+    },
+    {
+      "step": 2,
+      "role": "transform",
+      "file": "includes/class-booking-controller.php",
+      "line": 30,
+      "code": "$settings = array(\n            'auto_approve_role'  => $role,\n            'notification_email' => $email,\n        );",
+      "verified": true,
+      "note": "Packs untrusted POST fields into plugin settings array without verifying caller capability."
+    },
+    {
+      "step": 3,
+      "role": "sink",
+      "file": "includes/class-booking-controller.php",
+      "line": 34,
+      "code": "update_option( 'demo_booking_portal_settings', $settings );",
+      "verified": true,
+      "note": "Persists administrative plugin configuration into wp_options with zero current_user_can() guard."
+    }
+  ],
+  "sanitizers_seen": [
+    {
+      "fn": "sanitize_key",
+      "file": "includes/class-booking-controller.php",
+      "line": 27,
+      "effective": false,
+      "why": "Normalizes key characters but does not restrict low-privilege Subscribers from overwriting plugin configuration."
+    },
+    {
+      "fn": "sanitize_email",
+      "file": "includes/class-booking-controller.php",
+      "line": 28,
+      "effective": false,
+      "why": "Validates email syntax only; ineffective against Broken Access Control."
+    }
+  ],
+  "guards_seen": [
+    {
+      "kind": "nonce",
+      "file": "includes/class-booking-controller.php",
+      "line": 25,
+      "effective": false,
+      "why": "demo_booking_nonce is unconditionally localized onto all public frontend pages via wp_enqueue_scripts, making it obtainable by any Subscriber.",
+      "nonce_source": {
+        "file": "demo-booking-portal.php",
+        "line": 32,
+        "code": "wp_localize_script( 'demo-booking-widget', 'demoBookingCfg', array( 'nonce' => wp_create_nonce( 'demo_booking_nonce' ) ) );"
+      }
+    }
+  ],
+  "wp_implicit_checks": {
+    "wp_magic_quotes_status": "not_applicable_bac_option_write",
+    "sink_uses_prepared_values": true,
+    "notes": "Defect is Missing Authorization (Broken Access Control) reaching update_option(); SQL escaping does not enforce privilege boundaries."
+  },
+  "pivot_checks": {
+    "sibling_endpoints_checked": "Checked ajax_purge_logs (L75, guarded by manage_options) and ajax_delete_booking (L89, patched in v1.1.0); sibling ajax_bulk_delete_bookings (L105) traced in EP-003.",
+    "param_source_drift": "No drift; $_POST parameters populate $settings directly.",
+    "second_order_or_consumer": "Direct persistent write to demo_booking_portal_settings in wp_options."
+  },
+  "bypass_conditions": "Authenticated Subscriber reads demoBookingCfg.nonce from any frontend page HTML and submits POST /wp-admin/admin-ajax.php?action=demo_update_settings.",
+  "prereqs": [
+    "Standard low-privilege WordPress Subscriber account"
+  ],
+  "impact": "Unauthorized Subscriber modification of administrative booking portal settings in wp_options.",
+  "gaps": [],
+  "confidence": "high",
+  "verdict": "vulnerable",
+  "vuln_class": "broken_access_control",
+  "cvss": {
+    "score": 6.5,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N"
+  }
+}

@@ -1,0 +1,168 @@
+{
+  "schema": "surface_map/v1",
+  "target": {
+    "slug": "demo-booking-portal",
+    "version": "1.1.0",
+    "source_root": "examples/targets/demo-booking-portal"
+  },
+  "entry_points": [
+    {
+      "id": "EP-001",
+      "kind": "ajax_priv",
+      "hook": "wp_ajax_demo_update_settings",
+      "handler": {
+        "class": "Demo_Booking_Controller",
+        "function": "ajax_update_portal_settings",
+        "file": "includes/class-booking-controller.php",
+        "line": 24
+      },
+      "privilege": "subscriber",
+      "params_in": [
+        {
+          "name": "auto_approve_role",
+          "superglobal": "$_POST",
+          "file": "includes/class-booking-controller.php",
+          "line": 27,
+          "code": "$role  = isset( $_POST['auto_approve_role'] ) ? sanitize_key( wp_unslash( $_POST['auto_approve_role'] ) ) : 'subscriber';"
+        },
+        {
+          "name": "notification_email",
+          "superglobal": "$_POST",
+          "file": "includes/class-booking-controller.php",
+          "line": 28,
+          "code": "$email = isset( $_POST['notification_email'] ) ? sanitize_email( wp_unslash( $_POST['notification_email'] ) ) : '';"
+        }
+      ],
+      "auth_checks_present": [
+        {
+          "kind": "nonce",
+          "file": "includes/class-booking-controller.php",
+          "line": 25,
+          "code": "check_ajax_referer( 'demo_booking_nonce', 'nonce' );"
+        }
+      ],
+      "sink_hints": [
+        {
+          "type": "option_write",
+          "file": "includes/class-booking-controller.php",
+          "line": 34,
+          "code": "update_option( 'demo_booking_portal_settings', $settings );"
+        }
+      ],
+      "priority": "P0",
+      "why_interesting": "Verifies frontend-leaked demo_booking_nonce without current_user_can() before persisting plugin settings.",
+      "gaps": []
+    },
+    {
+      "id": "EP-002",
+      "kind": "rest_route",
+      "hook": "GET demo-booking/v1/bookings",
+      "handler": {
+        "class": "Demo_Booking_Controller",
+        "function": "rest_list_bookings",
+        "file": "includes/class-booking-controller.php",
+        "line": 57
+      },
+      "privilege": "unauth",
+      "params_in": [
+        {
+          "name": "status_id",
+          "superglobal": "$_GET",
+          "file": "includes/class-booking-controller.php",
+          "line": 60,
+          "code": "$status_id = isset( $_GET['status_id'] ) ? wp_unslash( $_GET['status_id'] ) : '1';"
+        },
+        {
+          "name": "order_by",
+          "superglobal": "$_GET",
+          "file": "includes/class-booking-controller.php",
+          "line": 61,
+          "code": "$order_by  = isset( $_GET['order_by'] ) ? sanitize_text_field( wp_unslash( $_GET['order_by'] ) ) : 'slot_date';"
+        }
+      ],
+      "auth_checks_present": [],
+      "sink_hints": [
+        {
+          "type": "sql_raw",
+          "file": "includes/class-booking-controller.php",
+          "line": 63,
+          "code": "$rows = $wpdb->get_results(\n            \"SELECT id, customer_name, slot_date FROM {$wpdb->prefix}demo_bookings WHERE status_id = \"\n            . esc_sql( $status_id )\n            . \" ORDER BY \" . $order_by\n        );"
+        }
+      ],
+      "priority": "P0",
+      "why_interesting": "Public REST endpoint (__return_true) concatenates unquoted esc_sql($status_id) and dynamic ORDER BY into $wpdb->get_results().",
+      "gaps": []
+    },
+    {
+      "id": "EP-003",
+      "kind": "ajax_priv",
+      "hook": "wp_ajax_demo_bulk_delete_bookings",
+      "handler": {
+        "class": "Demo_Booking_Controller",
+        "function": "ajax_bulk_delete_bookings",
+        "file": "includes/class-booking-controller.php",
+        "line": 105
+      },
+      "privilege": "subscriber",
+      "params_in": [
+        {
+          "name": "booking_ids",
+          "superglobal": "$_POST",
+          "file": "includes/class-booking-controller.php",
+          "line": 109,
+          "code": "$raw_ids   = isset( $_POST['booking_ids'] ) ? (array) wp_unslash( $_POST['booking_ids'] ) : array();"
+        }
+      ],
+      "auth_checks_present": [
+        {
+          "kind": "nonce",
+          "file": "includes/class-booking-controller.php",
+          "line": 106,
+          "code": "check_ajax_referer( 'demo_booking_nonce', 'nonce' );"
+        }
+      ],
+      "sink_hints": [
+        {
+          "type": "sql_raw",
+          "file": "includes/class-booking-controller.php",
+          "line": 113,
+          "code": "$wpdb->query( \"DELETE FROM {$wpdb->prefix}demo_bookings WHERE id IN ({$id_list})\" );"
+        }
+      ],
+      "priority": "P0",
+      "why_interesting": "Patch-diff sibling asymmetry: ajax_delete_booking() added manage_options in v1.1.0, but sibling ajax_bulk_delete_bookings() remains unguarded.",
+      "gaps": []
+    }
+  ],
+  "skipped": [
+    {
+      "hook": "wp_ajax_demo_purge_logs",
+      "reason": "P3_LIKELY_ADMIN_GUARDED: top-level current_user_can('manage_options') check terminates unprivileged requests.",
+      "file": "includes/class-booking-controller.php",
+      "line": 76,
+      "code": "if ( ! current_user_can( 'manage_options' ) ) {"
+    },
+    {
+      "hook": "wp_ajax_demo_delete_booking",
+      "reason": "Patched in v1.1.0 with top-level current_user_can('manage_options') guard.",
+      "file": "includes/class-booking-controller.php",
+      "line": 90,
+      "code": "if ( ! current_user_can( 'manage_options' ) ) {"
+    },
+    {
+      "hook": "wp_enqueue_scripts",
+      "reason": "Nonce producer for demo_booking_nonce; tracked as nonce_source in EP-001 and EP-003.",
+      "file": "demo-booking-portal.php",
+      "line": 32,
+      "code": "wp_localize_script( 'demo-booking-widget', 'demoBookingCfg', array( 'nonce' => wp_create_nonce( 'demo_booking_nonce' ) ) );"
+    },
+    {
+      "hook": "frontend_js_dom_sink",
+      "reason": "Reviewed portal-widget.js innerHTML sink; no server-side untrusted template renders data-tooltip-note in v1.1.0.",
+      "file": "assets/js/portal-widget.js",
+      "line": 16,
+      "code": "previewBox.innerHTML = noteHtml;"
+    }
+  ],
+  "gaps": []
+}

@@ -1,0 +1,595 @@
+{
+  "target_root": "examples/targets/demo-booking-portal",
+  "summary": {
+    "plugin_version": "1.1.0",
+    "repository_scope": {
+      "slug": "demo-booking-portal",
+      "status": "OFFLINE_SKIPPED",
+      "in_scope": null,
+      "active_installs": null,
+      "last_updated": null,
+      "age_days": null,
+      "closed": null,
+      "reason": "Offline mode (--offline / --no-scope-check); live repository metadata check skipped.",
+      "plugin_version": "1.1.0"
+    },
+    "recent_security_changelog_hits": 2,
+    "changelog_versions_recent": [
+      "1.1.0",
+      "1.0.0"
+    ],
+    "newly_added_surface_count": 0,
+    "newly_added_with_sinks_count": 0,
+    "total_php_files": 2,
+    "total_hooks_found": 7,
+    "p0_unauth_candidates": 3,
+    "p1_needs_read": 2,
+    "p3_likely_admin_guarded": 2,
+    "handlers_with_sinks": 6,
+    "p0_p1_with_hard_sinks": 4,
+    "audit_hard_sink_hotspots": 7,
+    "high_threat_hotspots_count": 3,
+    "specialist_hotspots_count": 4,
+    "bac_hotspots_count": 4,
+    "bac_alerts_count": 3,
+    "js_dom_hotspots_count": 1,
+    "xss_hotspots_count": 1,
+    "xss_handlers_count": 0,
+    "editor_backbone_templates_count": 0,
+    "second_order_bridges_count": 0,
+    "do_shortcode_bridges_count": 0,
+    "direct_input_hotspots": 7,
+    "audit_priority_score": 202,
+    "total_nonce_sources": 1,
+    "frontend_obtainable_nonces_count": 1
+  },
+  "recent_security_changelog": [
+    "[readme.txt :: 1.1.0] * Security: Added manage_options capability check to single booking deletion AJAX handler.",
+    "[README.txt :: 1.1.0] * Security: Added manage_options capability check to single booking deletion AJAX handler."
+  ],
+  "patch_diff_analysis": {
+    "prev_version": "1.0.0",
+    "previous_root": "examples/prev/demo-booking-portal",
+    "status": "ok",
+    "total_modified_php_files": 2,
+    "modified_files": [
+      {
+        "file": "demo-booking-portal.php",
+        "patched_functions": [],
+        "unpatched_sibling_functions": [
+          "demo_booking_enqueue_public_assets (L24)",
+          "demo_booking_portal_boot (L39)"
+        ],
+        "unpatched_sibling_functions_in_same_file": [
+          "demo_booking_enqueue_public_assets (L24)",
+          "demo_booking_portal_boot (L39)"
+        ],
+        "sample_added_security_lines": [
+          "L14: define( 'DEMO_BOOKING_PORTAL_VERSION', '1.1.0' );"
+        ]
+      },
+      {
+        "file": "includes/class-booking-controller.php",
+        "patched_functions": [
+          "ajax_delete_booking"
+        ],
+        "unpatched_sibling_functions": [
+          "ajax_update_portal_settings (L24)",
+          "register_routes (L41)",
+          "rest_list_bookings (L57)",
+          "ajax_purge_logs (L75)",
+          "ajax_bulk_delete_bookings (L105)"
+        ],
+        "unpatched_sibling_functions_in_same_file": [
+          "ajax_update_portal_settings (L24)",
+          "register_routes (L41)",
+          "rest_list_bookings (L57)",
+          "ajax_purge_logs (L75)",
+          "ajax_bulk_delete_bookings (L105)"
+        ],
+        "sample_added_security_lines": [
+          "L90: if ( ! current_user_can( 'manage_options' ) ) {",
+          "L91: wp_send_json_error( array( 'message' => 'Forbidden' ), 403 );"
+        ]
+      }
+    ],
+    "newly_added_functions_and_hooks": []
+  },
+  "hard_sink_hotspots": [
+    {
+      "hotspot_id": "HS-001",
+      "category": "AUDIT_MISSING_CAP_OR_LEAKED_NONCE_BAC",
+      "direct_input": true,
+      "file": "includes/class-booking-controller.php",
+      "line": 24,
+      "enclosing_function": "ajax_update_portal_settings",
+      "function_start_line": 24,
+      "code": "public function ajax_update_portal_settings() {",
+      "reverse_callers": [
+        {
+          "caller_func": "ajax_priv:wp_ajax_demo_update_settings",
+          "file": "includes/class-booking-controller.php",
+          "line": 13,
+          "called_by": [
+            "NONCE_WITHOUT_CAP_LEAKED: ajax_priv 'wp_ajax_demo_update_settings' reaches ['option_write'] with NO current_user_can(), "
+          ]
+        }
+      ],
+      "recommended_skills": [
+        "skills/hunt-idor-bac/SKILL.md",
+        "skills/hunt-auth-privesc/SKILL.md"
+      ]
+    },
+    {
+      "hotspot_id": "HS-002",
+      "category": "AUDIT_MISSING_CAP_OR_LEAKED_NONCE_BAC",
+      "direct_input": true,
+      "file": "includes/class-booking-controller.php",
+      "line": 105,
+      "enclosing_function": "ajax_bulk_delete_bookings",
+      "function_start_line": 105,
+      "code": "public function ajax_bulk_delete_bookings() {",
+      "reverse_callers": [
+        {
+          "caller_func": "ajax_priv:wp_ajax_demo_bulk_delete_bookings",
+          "file": "includes/class-booking-controller.php",
+          "line": 17,
+          "called_by": [
+            "NONCE_WITHOUT_CAP_LEAKED: ajax_priv 'wp_ajax_demo_bulk_delete_bookings' reaches ['sql_raw'] with NO current_user_can(), "
+          ]
+        }
+      ],
+      "recommended_skills": [
+        "skills/hunt-idor-bac/SKILL.md",
+        "skills/hunt-auth-privesc/SKILL.md"
+      ]
+    },
+    {
+      "hotspot_id": "HS-003",
+      "category": "AUDIT_MISSING_CAP_OR_LEAKED_NONCE_BAC",
+      "direct_input": true,
+      "file": "includes/class-booking-controller.php",
+      "line": 57,
+      "enclosing_function": "rest_list_bookings",
+      "function_start_line": 57,
+      "code": "public function rest_list_bookings( $request ) {",
+      "reverse_callers": [
+        {
+          "caller_func": "rest_route:GET demo-booking/v1/bookings",
+          "file": "includes/class-booking-controller.php",
+          "line": 42,
+          "called_by": [
+            "MISSING_CAP_AND_NONCE: rest_route 'GET demo-booking/v1/bookings' reaches sensitive sinks ['sql_raw'] with ZERO current_u"
+          ]
+        }
+      ],
+      "recommended_skills": [
+        "skills/hunt-idor-bac/SKILL.md",
+        "skills/hunt-auth-privesc/SKILL.md"
+      ]
+    },
+    {
+      "hotspot_id": "HS-004",
+      "category": "AUDIT_ARBITRARY_OPTION_WRITE",
+      "direct_input": true,
+      "file": "includes/class-booking-controller.php",
+      "line": 34,
+      "enclosing_function": "ajax_update_portal_settings",
+      "function_start_line": 24,
+      "code": "update_option( 'demo_booking_portal_settings', $settings );",
+      "reverse_callers": [],
+      "recommended_skills": [
+        "skills/hunt-auth-privesc/SKILL.md",
+        "skills/chain-builder/SKILL.md"
+      ]
+    },
+    {
+      "hotspot_id": "HS-005",
+      "category": "AUDIT_SQLI_INTERPOLATED",
+      "direct_input": true,
+      "file": "includes/class-booking-controller.php",
+      "line": 63,
+      "enclosing_function": "rest_list_bookings",
+      "function_start_line": 57,
+      "code": "$rows = $wpdb->get_results(",
+      "reverse_callers": [],
+      "recommended_skills": [
+        "skills/hunt-sqli/SKILL.md",
+        "skills/chain-builder/SKILL.md"
+      ]
+    },
+    {
+      "hotspot_id": "HS-006",
+      "category": "AUDIT_SQLI_INTERPOLATED",
+      "direct_input": true,
+      "file": "includes/class-booking-controller.php",
+      "line": 113,
+      "enclosing_function": "ajax_bulk_delete_bookings",
+      "function_start_line": 105,
+      "code": "$wpdb->query( \"DELETE FROM {$wpdb->prefix}demo_bookings WHERE id IN ({$id_list})\" );",
+      "reverse_callers": [],
+      "recommended_skills": [
+        "skills/hunt-sqli/SKILL.md",
+        "skills/chain-builder/SKILL.md"
+      ]
+    },
+    {
+      "hotspot_id": "HS-007",
+      "category": "AUDIT_JS_DOM_OR_TOOLTIP_XSS",
+      "direct_input": true,
+      "file": "assets/js/portal-widget.js",
+      "line": 16,
+      "enclosing_function": "<js_frontend>",
+      "function_start_line": 8,
+      "code": "previewBox.innerHTML = noteHtml;",
+      "reverse_callers": [],
+      "recommended_skills": [
+        "skills/hunt-xss-ssrf/SKILL.md",
+        "skills/triage-validation/SKILL.md"
+      ]
+    }
+  ],
+  "second_order_bridges": [],
+  "do_shortcode_bridges": [],
+  "candidates": [
+    {
+      "candidate_id": "CAND-001",
+      "kind": "lifecycle_hook",
+      "hook": "wp_enqueue_scripts",
+      "registered_at": {
+        "file": "demo-booking-portal.php",
+        "line": 34,
+        "code": "add_action( 'wp_enqueue_scripts', 'demo_booking_enqueue_public_assets' );"
+      },
+      "callback_name": "demo_booking_enqueue_public_assets",
+      "handler": {
+        "function": "demo_booking_enqueue_public_assets",
+        "file": "demo-booking-portal.php",
+        "line": 24,
+        "code": "function demo_booking_enqueue_public_assets() {",
+        "suggested_read_range": [
+          19,
+          33
+        ]
+      },
+      "triage_hint": "P1_OR_P0_NEEDS_READ",
+      "bac_alert": null,
+      "recommended_skills": [],
+      "params_in_window": [],
+      "unslash_in_window": [],
+      "auth_in_window": [],
+      "sinks_in_window": [
+        {
+          "type": "idor_or_secret_read",
+          "file": "demo-booking-portal.php",
+          "line": 32,
+          "code": "wp_localize_script( 'demo-booking-widget', 'demoBookingCfg', array( 'nonce' => wp_create_nonce( 'demo_booking_nonce' ) ) );"
+        }
+      ]
+    },
+    {
+      "candidate_id": "CAND-002",
+      "kind": "lifecycle_hook",
+      "hook": "plugins_loaded",
+      "registered_at": {
+        "file": "demo-booking-portal.php",
+        "line": 42,
+        "code": "add_action( 'plugins_loaded', 'demo_booking_portal_boot' );"
+      },
+      "callback_name": "demo_booking_portal_boot",
+      "handler": {
+        "function": "demo_booking_portal_boot",
+        "file": "demo-booking-portal.php",
+        "line": 39,
+        "code": "function demo_booking_portal_boot() {",
+        "suggested_read_range": [
+          34,
+          41
+        ]
+      },
+      "triage_hint": "P1_OR_P0_NEEDS_READ",
+      "bac_alert": null,
+      "recommended_skills": [],
+      "params_in_window": [],
+      "unslash_in_window": [],
+      "auth_in_window": [],
+      "sinks_in_window": []
+    },
+    {
+      "candidate_id": "CAND-003",
+      "kind": "ajax_priv",
+      "hook": "wp_ajax_demo_update_settings",
+      "registered_at": {
+        "file": "includes/class-booking-controller.php",
+        "line": 13,
+        "code": "add_action( 'wp_ajax_demo_update_settings', array( $this, 'ajax_update_portal_settings' ) );"
+      },
+      "callback_name": "ajax_update_portal_settings",
+      "handler": {
+        "function": "ajax_update_portal_settings",
+        "file": "includes/class-booking-controller.php",
+        "line": 24,
+        "code": "public function ajax_update_portal_settings() {",
+        "suggested_read_range": [
+          19,
+          36
+        ]
+      },
+      "triage_hint": "P0_UNAUTH_CANDIDATE",
+      "bac_alert": "NONCE_WITHOUT_CAP_LEAKED: ajax_priv 'wp_ajax_demo_update_settings' reaches ['option_write'] with NO current_user_can(), guarded only by nonce 'demo_booking_nonce' which is obtainable at demo-booking-portal.php:32!",
+      "recommended_skills": [
+        "skills/hunt-idor-bac/SKILL.md",
+        "skills/hunt-auth-privesc/SKILL.md"
+      ],
+      "params_in_window": [
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 27,
+          "code": "$role  = isset( $_POST['auto_approve_role'] ) ? sanitize_key( wp_unslash( $_POST['auto_approve_role'] ) ) : 'subscriber';"
+        },
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 28,
+          "code": "$email = isset( $_POST['notification_email'] ) ? sanitize_email( wp_unslash( $_POST['notification_email'] ) ) : '';"
+        }
+      ],
+      "unslash_in_window": [
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 27,
+          "code": "$role  = isset( $_POST['auto_approve_role'] ) ? sanitize_key( wp_unslash( $_POST['auto_approve_role'] ) ) : 'subscriber';"
+        },
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 28,
+          "code": "$email = isset( $_POST['notification_email'] ) ? sanitize_email( wp_unslash( $_POST['notification_email'] ) ) : '';"
+        }
+      ],
+      "auth_in_window": [
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 25,
+          "code": "check_ajax_referer( 'demo_booking_nonce', 'nonce' );"
+        }
+      ],
+      "sinks_in_window": [
+        {
+          "type": "option_write",
+          "file": "includes/class-booking-controller.php",
+          "line": 34,
+          "code": "update_option( 'demo_booking_portal_settings', $settings );"
+        }
+      ]
+    },
+    {
+      "candidate_id": "CAND-004",
+      "kind": "ajax_priv",
+      "hook": "wp_ajax_demo_purge_logs",
+      "registered_at": {
+        "file": "includes/class-booking-controller.php",
+        "line": 14,
+        "code": "add_action( 'rest_api_init', array( $this, 'register_routes' ) );"
+      },
+      "callback_name": "ajax_purge_logs",
+      "handler": {
+        "function": "ajax_purge_logs",
+        "file": "includes/class-booking-controller.php",
+        "line": 75,
+        "code": "public function ajax_purge_logs() {",
+        "suggested_read_range": [
+          70,
+          84
+        ]
+      },
+      "triage_hint": "P3_LIKELY_ADMIN_GUARDED",
+      "bac_alert": null,
+      "recommended_skills": [
+        "skills/hunt-sqli/SKILL.md",
+        "skills/hunt-idor-bac/SKILL.md"
+      ],
+      "params_in_window": [],
+      "unslash_in_window": [],
+      "auth_in_window": [
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 76,
+          "code": "if ( ! current_user_can( 'manage_options' ) ) {"
+        },
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 79,
+          "code": "check_ajax_referer( 'demo_admin_purge_nonce', 'nonce' );"
+        }
+      ],
+      "sinks_in_window": [
+        {
+          "type": "sql_raw",
+          "file": "includes/class-booking-controller.php",
+          "line": 82,
+          "code": "$wpdb->query( \"TRUNCATE TABLE {$wpdb->prefix}demo_booking_logs\" );"
+        }
+      ]
+    },
+    {
+      "candidate_id": "CAND-005",
+      "kind": "ajax_priv",
+      "hook": "wp_ajax_demo_delete_booking",
+      "registered_at": {
+        "file": "includes/class-booking-controller.php",
+        "line": 16,
+        "code": "add_action( 'wp_ajax_demo_delete_booking', array( $this, 'ajax_delete_booking' ) );"
+      },
+      "callback_name": "ajax_delete_booking",
+      "handler": {
+        "function": "ajax_delete_booking",
+        "file": "includes/class-booking-controller.php",
+        "line": 89,
+        "code": "public function ajax_delete_booking() {",
+        "suggested_read_range": [
+          84,
+          99
+        ]
+      },
+      "triage_hint": "P3_LIKELY_ADMIN_GUARDED",
+      "bac_alert": null,
+      "recommended_skills": [
+        "skills/hunt-sqli/SKILL.md",
+        "skills/hunt-idor-bac/SKILL.md"
+      ],
+      "params_in_window": [
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 96,
+          "code": "$booking_id = isset( $_POST['booking_id'] ) ? absint( $_POST['booking_id'] ) : 0;"
+        }
+      ],
+      "unslash_in_window": [],
+      "auth_in_window": [
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 90,
+          "code": "if ( ! current_user_can( 'manage_options' ) ) {"
+        },
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 93,
+          "code": "check_ajax_referer( 'demo_booking_nonce', 'nonce' );"
+        }
+      ],
+      "sinks_in_window": [
+        {
+          "type": "sql_mut",
+          "file": "includes/class-booking-controller.php",
+          "line": 97,
+          "code": "$wpdb->delete( $wpdb->prefix . 'demo_bookings', array( 'id' => $booking_id ), array( '%d' ) );"
+        }
+      ]
+    },
+    {
+      "candidate_id": "CAND-006",
+      "kind": "ajax_priv",
+      "hook": "wp_ajax_demo_bulk_delete_bookings",
+      "registered_at": {
+        "file": "includes/class-booking-controller.php",
+        "line": 17,
+        "code": "add_action( 'wp_ajax_demo_bulk_delete_bookings', array( $this, 'ajax_bulk_delete_bookings' ) );"
+      },
+      "callback_name": "ajax_bulk_delete_bookings",
+      "handler": {
+        "function": "ajax_bulk_delete_bookings",
+        "file": "includes/class-booking-controller.php",
+        "line": 105,
+        "code": "public function ajax_bulk_delete_bookings() {",
+        "suggested_read_range": [
+          100,
+          116
+        ]
+      },
+      "triage_hint": "P0_UNAUTH_CANDIDATE",
+      "bac_alert": "NONCE_WITHOUT_CAP_LEAKED: ajax_priv 'wp_ajax_demo_bulk_delete_bookings' reaches ['sql_raw'] with NO current_user_can(), guarded only by nonce 'demo_booking_nonce' which is obtainable at demo-booking-portal.php:32!",
+      "recommended_skills": [
+        "skills/hunt-idor-bac/SKILL.md",
+        "skills/hunt-sqli/SKILL.md"
+      ],
+      "params_in_window": [
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 109,
+          "code": "$raw_ids   = isset( $_POST['booking_ids'] ) ? (array) wp_unslash( $_POST['booking_ids'] ) : array();"
+        }
+      ],
+      "unslash_in_window": [
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 109,
+          "code": "$raw_ids   = isset( $_POST['booking_ids'] ) ? (array) wp_unslash( $_POST['booking_ids'] ) : array();"
+        }
+      ],
+      "auth_in_window": [
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 106,
+          "code": "check_ajax_referer( 'demo_booking_nonce', 'nonce' );"
+        }
+      ],
+      "sinks_in_window": [
+        {
+          "type": "sql_raw",
+          "file": "includes/class-booking-controller.php",
+          "line": 113,
+          "code": "$wpdb->query( \"DELETE FROM {$wpdb->prefix}demo_bookings WHERE id IN ({$id_list})\" );"
+        }
+      ]
+    },
+    {
+      "candidate_id": "CAND-007",
+      "kind": "rest_route",
+      "hook": "GET demo-booking/v1/bookings",
+      "registered_at": {
+        "file": "includes/class-booking-controller.php",
+        "line": 42,
+        "code": "register_rest_route("
+      },
+      "callback_name": "rest_list_bookings",
+      "handler": {
+        "function": "rest_list_bookings",
+        "file": "includes/class-booking-controller.php",
+        "line": 57,
+        "code": "public function rest_list_bookings( $request ) {",
+        "suggested_read_range": [
+          52,
+          69
+        ]
+      },
+      "triage_hint": "P0_UNAUTH_CANDIDATE",
+      "bac_alert": "MISSING_CAP_AND_NONCE: rest_route 'GET demo-booking/v1/bookings' reaches sensitive sinks ['sql_raw'] with ZERO current_user_can() capability check and ZERO nonce verification.",
+      "recommended_skills": [
+        "skills/hunt-idor-bac/SKILL.md",
+        "skills/hunt-sqli/SKILL.md"
+      ],
+      "params_in_window": [
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 60,
+          "code": "$status_id = isset( $_GET['status_id'] ) ? wp_unslash( $_GET['status_id'] ) : '1';"
+        },
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 61,
+          "code": "$order_by  = isset( $_GET['order_by'] ) ? sanitize_text_field( wp_unslash( $_GET['order_by'] ) ) : 'slot_date';"
+        }
+      ],
+      "unslash_in_window": [
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 60,
+          "code": "$status_id = isset( $_GET['status_id'] ) ? wp_unslash( $_GET['status_id'] ) : '1';"
+        },
+        {
+          "file": "includes/class-booking-controller.php",
+          "line": 61,
+          "code": "$order_by  = isset( $_GET['order_by'] ) ? sanitize_text_field( wp_unslash( $_GET['order_by'] ) ) : 'slot_date';"
+        }
+      ],
+      "auth_in_window": [],
+      "sinks_in_window": [
+        {
+          "type": "sql_raw",
+          "file": "includes/class-booking-controller.php",
+          "line": 63,
+          "code": "$rows = $wpdb->get_results("
+        }
+      ]
+    }
+  ],
+  "nonce_sources": [
+    {
+      "fn": "wp_create_nonce",
+      "action_arg": "'demo_booking_nonce'",
+      "file": "demo-booking-portal.php",
+      "line": 32,
+      "code": "wp_localize_script( 'demo-booking-widget', 'demoBookingCfg', array( 'nonce' => wp_create_nonce( 'demo_booking_nonce' ) ) );",
+      "frontend_obtainable": true
+    }
+  ]
+}

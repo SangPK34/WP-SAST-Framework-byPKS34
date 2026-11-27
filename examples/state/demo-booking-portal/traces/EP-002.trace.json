@@ -1,0 +1,86 @@
+{
+  "schema": "trace/v1",
+  "entry_point_id": "EP-002",
+  "target": {
+    "slug": "demo-booking-portal",
+    "version": "1.1.0",
+    "source_root": "examples/targets/demo-booking-portal"
+  },
+  "flow": [
+    {
+      "step": 1,
+      "role": "source",
+      "file": "includes/class-booking-controller.php",
+      "line": 60,
+      "code": "$status_id = isset( $_GET['status_id'] ) ? wp_unslash( $_GET['status_id'] ) : '1';",
+      "verified": true,
+      "note": "Unauthenticated GET parameter read on public REST route /wp-json/demo-booking/v1/bookings and unslashed."
+    },
+    {
+      "step": 2,
+      "role": "source",
+      "file": "includes/class-booking-controller.php",
+      "line": 61,
+      "code": "$order_by  = isset( $_GET['order_by'] ) ? sanitize_text_field( wp_unslash( $_GET['order_by'] ) ) : 'slot_date';",
+      "verified": true,
+      "note": "sanitize_text_field() strips HTML tags and line breaks but permits SQL operators, commas, and parentheses."
+    },
+    {
+      "step": 3,
+      "role": "sink",
+      "file": "includes/class-booking-controller.php",
+      "line": 63,
+      "code": "$rows = $wpdb->get_results(\n            \"SELECT id, customer_name, slot_date FROM {$wpdb->prefix}demo_bookings WHERE status_id = \"\n            . esc_sql( $status_id )\n            . \" ORDER BY \" . $order_by\n        );",
+      "verified": true,
+      "note": "Both esc_sql($status_id) and $order_by are concatenated into unquoted SQL positions inside $wpdb->get_results()."
+    }
+  ],
+  "sanitizers_seen": [
+    {
+      "fn": "esc_sql",
+      "file": "includes/class-booking-controller.php",
+      "line": 65,
+      "effective": false,
+      "why": "esc_sql() escapes quotes only; because status_id is not enclosed in single or double quotes, quote-free SQL expressions execute unhindered."
+    },
+    {
+      "fn": "sanitize_text_field",
+      "file": "includes/class-booking-controller.php",
+      "line": 61,
+      "effective": false,
+      "why": "Does not restrict SQL keywords or parenthesized expressions in an unquoted ORDER BY clause."
+    }
+  ],
+  "guards_seen": [
+    {
+      "kind": "rest_permission_callback",
+      "file": "includes/class-booking-controller.php",
+      "line": 48,
+      "effective": false,
+      "why": "Route uses '__return_true', allowing unauthenticated callers."
+    }
+  ],
+  "wp_implicit_checks": {
+    "wp_magic_quotes_status": "bypassed_unquoted_and_unslashed",
+    "sink_uses_prepared_values": false,
+    "notes": "Both inputs call wp_unslash() and are placed in unquoted SQL positions where quote escaping offers zero protection."
+  },
+  "pivot_checks": {
+    "sibling_endpoints_checked": "Inspected all routes in Demo_Booking_Controller::register_routes(); /bookings is the sole REST route.",
+    "param_source_drift": "Reads $_GET directly inside REST callback.",
+    "second_order_or_consumer": "Query results are returned directly via rest_ensure_response($rows)."
+  },
+  "bypass_conditions": "Unauthenticated visitor sends GET /wp-json/demo-booking/v1/bookings?status_id=1%20OR%201=1 with unquoted SQL expression.",
+  "prereqs": [
+    "None (Unauthenticated default REST route)"
+  ],
+  "impact": "Unauthenticated SQL Injection enabling arbitrary database read across WordPress tables.",
+  "gaps": [],
+  "confidence": "high",
+  "verdict": "vulnerable",
+  "vuln_class": "sqli",
+  "cvss": {
+    "score": 8.6,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N"
+  }
+}

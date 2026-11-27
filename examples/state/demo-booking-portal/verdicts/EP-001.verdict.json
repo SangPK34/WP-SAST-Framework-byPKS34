@@ -1,0 +1,58 @@
+{
+  "schema": "verdict/v1",
+  "entry_point_id": "EP-001",
+  "target": {
+    "slug": "demo-booking-portal",
+    "version": "1.1.0",
+    "source_root": "examples/targets/demo-booking-portal"
+  },
+  "claim_under_test": "Authenticated (Subscriber+) Broken Access Control in Demo_Booking_Controller::ajax_update_portal_settings via frontend-leaked demo_booking_nonce",
+  "triage_gate": {
+    "Q1_concrete_http_poc": "PASS - POST /wp-admin/admin-ajax.php with action=demo_update_settings, nonce=<demoBookingCfg.nonce>, auto_approve_role, and notification_email.",
+    "Q2_class_scope": "PASS - Broken Access Control / Missing Authorization on administrative settings mutation.",
+    "Q3_in_scope_asset": "PASS - Shipped in first-party includes/class-booking-controller.php (v1.1.0).",
+    "Q4_prereqs_actor": "PASS - Default Subscriber role (AC:L); demo_booking_nonce is emitted on wp_enqueue_scripts without role gating.",
+    "Q5_implicit_guards_concrete_sink": "PASS - Reaches native update_option() primitive at L34 with zero upstream capability guard.",
+    "Q6_boundary_escape": "PASS - Persistently overwrites administrative plugin settings in wp_options; clear of FP-01..FP-08.",
+    "Q7_threshold_and_fp_rules": "PASS - Verified FIRST.org CVSS v3.1 score 6.5 >= 6.0 (Track1_6plus)."
+  },
+  "verification_layers": [
+    {
+      "layer": "capability_or_ownership_guard",
+      "target_step": 3,
+      "file": "includes/class-booking-controller.php",
+      "line": 24,
+      "code": "public function ajax_update_portal_settings() {",
+      "result": "does_not_neutralize",
+      "why": "Inspected constructor and full method body (L12-L36); no current_user_can() check exists."
+    },
+    {
+      "layer": "nonce_reachability",
+      "target_step": 1,
+      "file": "demo-booking-portal.php",
+      "line": 32,
+      "code": "wp_localize_script( 'demo-booking-widget', 'demoBookingCfg', array( 'nonce' => wp_create_nonce( 'demo_booking_nonce' ) ) );",
+      "result": "does_not_neutralize",
+      "why": "Hooked unconditionally to wp_enqueue_scripts at demo-booking-portal.php:34, exposing valid nonces to any logged-in Subscriber."
+    },
+    {
+      "layer": "persistence_and_sink_primitive",
+      "target_step": 3,
+      "file": "includes/class-booking-controller.php",
+      "line": 34,
+      "code": "update_option( 'demo_booking_portal_settings', $settings );",
+      "result": "does_not_neutralize",
+      "why": "Native WordPress update_option() writes caller-controlled settings directly to wp_options."
+    }
+  ],
+  "cvss_recalc": {
+    "score": 6.5,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
+    "delta_from_claim": 0.0,
+    "rationale": "PR:L confirmed for Subscriber AJAX route with frontend-obtainable nonce; UI:N; I:H for unauthorized administrative settings modification."
+  },
+  "acceptance_track": "Track1_6plus",
+  "kill_reason": null,
+  "required_next_evidence": [],
+  "verdict": "CONFIRMED"
+}

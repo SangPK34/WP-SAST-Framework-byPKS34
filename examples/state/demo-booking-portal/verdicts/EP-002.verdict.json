@@ -1,0 +1,58 @@
+{
+  "schema": "verdict/v1",
+  "entry_point_id": "EP-002",
+  "target": {
+    "slug": "demo-booking-portal",
+    "version": "1.1.0",
+    "source_root": "examples/targets/demo-booking-portal"
+  },
+  "claim_under_test": "Unauthenticated SQL Injection in Demo_Booking_Controller::rest_list_bookings via unquoted esc_sql($status_id) and dynamic ORDER BY",
+  "triage_gate": {
+    "Q1_concrete_http_poc": "PASS - GET /wp-json/demo-booking/v1/bookings?status_id=...&order_by=... registered on rest_api_init.",
+    "Q2_class_scope": "PASS - Raw SQL Injection via unquoted variable concatenation in $wpdb->get_results().",
+    "Q3_in_scope_asset": "PASS - Shipped in first-party includes/class-booking-controller.php (v1.1.0).",
+    "Q4_prereqs_actor": "PASS - Unauthenticated visitor (PR:N, AC:L) via permission_callback => __return_true.",
+    "Q5_implicit_guards_concrete_sink": "PASS - Unquoted SQL context and wp_unslash() bypass wp_magic_quotes() and esc_sql().",
+    "Q6_boundary_escape": "PASS - Reads arbitrary WordPress database tables across plugin scope (S:C).",
+    "Q7_threshold_and_fp_rules": "PASS - Verified FIRST.org CVSS v3.1 score 8.6 >= 6.0 (Track1_6plus)."
+  },
+  "verification_layers": [
+    {
+      "layer": "route_permission_callback",
+      "target_step": 1,
+      "file": "includes/class-booking-controller.php",
+      "line": 48,
+      "code": "'permission_callback' => '__return_true',",
+      "result": "does_not_neutralize",
+      "why": "Explicitly exposes GET /demo-booking/v1/bookings to unauthenticated callers."
+    },
+    {
+      "layer": "sanitizer_and_magic_quotes",
+      "target_step": 3,
+      "file": "includes/class-booking-controller.php",
+      "line": 65,
+      "code": ". esc_sql( $status_id )",
+      "result": "does_not_neutralize",
+      "why": "status_id is unquoted in WHERE status_id = ... and order_by is unquoted after ORDER BY; neither esc_sql() nor sanitize_text_field() blocks unquoted SQL syntax."
+    },
+    {
+      "layer": "concrete_wpdb_sink",
+      "target_step": 3,
+      "file": "includes/class-booking-controller.php",
+      "line": 63,
+      "code": "$rows = $wpdb->get_results(",
+      "result": "does_not_neutralize",
+      "why": "Executes raw concatenated SQL directly without $wpdb->prepare()."
+    }
+  ],
+  "cvss_recalc": {
+    "score": 8.6,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N",
+    "delta_from_claim": 0.0,
+    "rationale": "Unauthenticated (PR:N) SQLi crossing plugin boundary into shared WordPress database tables (S:C/C:H)."
+  },
+  "acceptance_track": "Track1_6plus",
+  "kill_reason": null,
+  "required_next_evidence": [],
+  "verdict": "CONFIRMED"
+}

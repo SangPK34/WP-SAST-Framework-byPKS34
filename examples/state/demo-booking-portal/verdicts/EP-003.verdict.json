@@ -1,0 +1,58 @@
+{
+  "schema": "verdict/v1",
+  "entry_point_id": "EP-003",
+  "target": {
+    "slug": "demo-booking-portal",
+    "version": "1.1.0",
+    "source_root": "examples/targets/demo-booking-portal"
+  },
+  "claim_under_test": "Authenticated (Subscriber+) Broken Access Control arbitrary booking deletion in unpatched sibling Demo_Booking_Controller::ajax_bulk_delete_bookings",
+  "triage_gate": {
+    "Q1_concrete_http_poc": "PASS - POST /wp-admin/admin-ajax.php with action=demo_bulk_delete_bookings&nonce=<token>&booking_ids[]=1.",
+    "Q2_class_scope": "PASS - Broken Access Control / Incomplete Patch Variant enabling unauthorized record deletion.",
+    "Q3_in_scope_asset": "PASS - Shipped in first-party includes/class-booking-controller.php (v1.1.0).",
+    "Q4_prereqs_actor": "PASS - Default Subscriber role (PR:L, AC:L) using frontend-localized demo_booking_nonce.",
+    "Q5_implicit_guards_concrete_sink": "PASS - Reaches native $wpdb->query DELETE at L113; absint() only blocks SQLi, not BAC.",
+    "Q6_boundary_escape": "PASS - Deletes arbitrary customer bookings across user boundaries; direct incomplete fix of v1.1.0 patch.",
+    "Q7_threshold_and_fp_rules": "PASS - Verified FIRST.org CVSS v3.1 score 6.5 >= 6.0 (Track1_6plus)."
+  },
+  "verification_layers": [
+    {
+      "layer": "patch_diff_sibling_guard_comparison",
+      "target_step": 3,
+      "file": "includes/class-booking-controller.php",
+      "line": 90,
+      "code": "if ( ! current_user_can( 'manage_options' ) ) {",
+      "result": "does_not_neutralize",
+      "why": "Capability guard was added only to ajax_delete_booking() at L90, while ajax_bulk_delete_bookings() at L105 has zero capability or ownership check."
+    },
+    {
+      "layer": "nonce_reachability",
+      "target_step": 1,
+      "file": "demo-booking-portal.php",
+      "line": 32,
+      "code": "wp_localize_script( 'demo-booking-widget', 'demoBookingCfg', array( 'nonce' => wp_create_nonce( 'demo_booking_nonce' ) ) );",
+      "result": "does_not_neutralize",
+      "why": "demo_booking_nonce is exposed on public frontend pages via wp_enqueue_scripts."
+    },
+    {
+      "layer": "concrete_delete_sink",
+      "target_step": 3,
+      "file": "includes/class-booking-controller.php",
+      "line": 113,
+      "code": "$wpdb->query( \"DELETE FROM {$wpdb->prefix}demo_bookings WHERE id IN ({$id_list})\" );",
+      "result": "does_not_neutralize",
+      "why": "Deletes arbitrary booking IDs without WHERE user_id = get_current_user_id() or manage_options check."
+    }
+  ],
+  "cvss_recalc": {
+    "score": 6.5,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
+    "delta_from_claim": 0.0,
+    "rationale": "Low-privilege Subscriber (PR:L) can delete arbitrary booking rows with zero user interaction (UI:N), compromising booking table integrity (I:H)."
+  },
+  "acceptance_track": "Track1_6plus",
+  "kill_reason": null,
+  "required_next_evidence": [],
+  "verdict": "CONFIRMED"
+}
