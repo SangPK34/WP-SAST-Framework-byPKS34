@@ -702,5 +702,191 @@ class TestPortabilityAndCleanPaths(unittest.TestCase):
         self.assertEqual(violations, [], "Portability check failed:\n" + "\n".join(violations))
 
 
+class TestCrossFileOopGuardResolution(unittest.TestCase):
+    """Tests for 2-pass cross-file OOP inheritance/helper guard resolution and --auth-helpers RBAC flags."""
+
+    def test_30_cross_file_inherited_rest_permission_callback_resolved_as_p3(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "oop-rest-plugin"
+            (root / "src" / "Base").mkdir(parents=True)
+            (root / "src" / "Controllers").mkdir(parents=True)
+
+            (root / "src" / "Base" / "AbstractAdminController.php").write_text(
+                "<?php\n"
+                "namespace Acme\\Portal\\Base;\n"
+                "abstract class AbstractAdminController extends \\WP_REST_Controller {\n"
+                "    public function check_custom_access( $request ) {\n"
+                "        return current_user_can( 'manage_options' );\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "src" / "Controllers" / "ReportsController.php").write_text(
+                "<?php\n"
+                "namespace Acme\\Portal\\Controllers;\n"
+                "use Acme\\Portal\\Base\\AbstractAdminController;\n"
+                "class ReportsController extends AbstractAdminController {\n"
+                "    public function register_routes() {\n"
+                "        register_rest_route( 'acme/v1', '/reports', array(\n"
+                "            'methods'             => 'POST',\n"
+                "            'callback'            => array( $this, 'save_report' ),\n"
+                "            'permission_callback' => array( $this, 'check_custom_access' ),\n"
+                "        ) );\n"
+                "    }\n"
+                "    public function save_report( $request ) {\n"
+                "        update_option( 'acme_report_cfg', sanitize_text_field( $request->get_param( 'cfg' ) ) );\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            res = scan_surface.scan_tree(root, fetch_live_scope=False)
+            by_hook = {c["hook"]: c for c in res["candidates"]}
+            cand = by_hook["POST acme/v1/reports"]
+            self.assertEqual(cand["triage_hint"], "P3_LIKELY_ADMIN_GUARDED")
+            self.assertEqual(cand["guard_resolved_via"], "cross_file:AbstractAdminController::check_custom_access")
+            self.assertIsNone(cand["bac_alert"])
+            self.assertEqual(res["summary"]["cross_file_resolved_guards"], 1)
+
+    def test_31_cross_file_ajax_oop_enforcer_and_multihop_parent_resolved_as_p3(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "oop-ajax-plugin"
+            (root / "includes").mkdir(parents=True)
+
+            (root / "includes" / "class-admin-gate.php").write_text(
+                "<?php\n"
+                "class AdminGate {\n"
+                "    public static function enforce_super_or_admin() {\n"
+                "        if ( ! is_super_admin() && ! current_user_can( 'manage_options' ) ) {\n"
+                "            wp_send_json_error( 'Forbidden', 403 );\n"
+                "        }\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "includes" / "class-base-ajax.php").write_text(
+                "<?php\n"
+                "abstract class BaseAjaxHandler {\n"
+                "    protected function require_admin_session() {\n"
+                "        AdminGate::enforce_super_or_admin();\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "includes" / "class-settings-ajax.php").write_text(
+                "<?php\n"
+                "class SettingsAjaxHandler extends BaseAjaxHandler {\n"
+                "    public function boot() {\n"
+                "        add_action( 'wp_ajax_acme_save_settings', array( $this, 'handle_save' ) );\n"
+                "    }\n"
+                "    public function handle_save() {\n"
+                "        parent::require_admin_session();\n"
+                "        update_option( 'acme_opt', sanitize_text_field( $_POST['val'] ) );\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            res = scan_surface.scan_tree(root, fetch_live_scope=False)
+            by_hook = {c["hook"]: c for c in res["candidates"]}
+            cand = by_hook["wp_ajax_acme_save_settings"]
+            self.assertEqual(cand["triage_hint"], "P3_LIKELY_ADMIN_GUARDED")
+            self.assertEqual(cand["guard_resolved_via"], "cross_file:AdminGate::enforce_super_or_admin")
+            self.assertIsNone(cand["bac_alert"])
+
+    def test_32_fake_cross_file_nonce_only_wrapper_stays_in_p1_not_suppressed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "fake-guard-plugin"
+            (root / "includes").mkdir(parents=True)
+
+            (root / "includes" / "class-nonce-helper.php").write_text(
+                "<?php\n"
+                "class NonceOnlyHelper {\n"
+                "    public static function verify_request() {\n"
+                "        if ( ! is_admin() || ! check_ajax_referer( 'acme_sec', 'nonce', false ) ) {\n"
+                "            wp_send_json_error( 'Invalid nonce' );\n"
+                "        }\n"
+                "        return true;\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "includes" / "class-ajax-worker.php").write_text(
+                "<?php\n"
+                "class AjaxWorker {\n"
+                "    public function register() {\n"
+                "        add_action( 'wp_ajax_acme_weak_update', array( $this, 'handle_weak' ) );\n"
+                "    }\n"
+                "    public function handle_weak() {\n"
+                "        NonceOnlyHelper::verify_request();\n"
+                "        update_option( 'acme_weak_opt', sanitize_text_field( $_POST['v'] ) );\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            res = scan_surface.scan_tree(root, fetch_live_scope=False)
+            by_hook = {c["hook"]: c for c in res["candidates"]}
+            cand = by_hook["wp_ajax_acme_weak_update"]
+            self.assertEqual(cand["triage_hint"], "P1_OR_P0_NEEDS_READ")
+            self.assertIsNone(cand["guard_resolved_via"])
+            self.assertEqual(res["summary"]["p3_likely_admin_guarded"], 0)
+
+    def test_33_custom_rbac_auth_helpers_flag_works_in_cli_and_scanner(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_dir = Path(tmp) / "ws"
+            plugin_dir = Path(tmp) / "enterprise-rbac"
+            plugin_dir.mkdir(parents=True)
+
+            (plugin_dir / "enterprise-rbac.php").write_text(
+                "<?php\n"
+                "/* Plugin Name: Enterprise RBAC\n * Version: 3.1.0\n */\n"
+                "class BillingController {\n"
+                "    public function init() {\n"
+                "        add_action( 'wp_ajax_ent_sync_ledger', array( $this, 'ajax_sync' ) );\n"
+                "        register_rest_route( 'ent/v1', '/ledger', array(\n"
+                "            'methods'             => 'POST',\n"
+                "            'callback'            => array( $this, 'rest_sync' ),\n"
+                "            'permission_callback' => 'check_enterprise_role',\n"
+                "        ) );\n"
+                "    }\n"
+                "    public function ajax_sync() {\n"
+                "        AuthGuard::requireAdmin();\n"
+                "        update_option( 'ent_ledger_sync', sanitize_text_field( $_POST['ts'] ) );\n"
+                "    }\n"
+                "    public function rest_sync( $req ) {\n"
+                "        update_option( 'ent_ledger_sync', sanitize_text_field( $req->get_param( 'ts' ) ) );\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            # Without --auth-helpers, custom enterprise guards are unknown and must NOT be auto-suppressed
+            res_default = scan_surface.scan_tree(plugin_dir, fetch_live_scope=False)
+            self.assertEqual(res_default["summary"]["p3_likely_admin_guarded"], 0)
+
+            # With --auth-helpers via wp_sast.py scan CLI, both AJAX and REST routes resolve cleanly to P3
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = wp_sast.main([
+                    "scan",
+                    str(plugin_dir),
+                    "--offline",
+                    "--quiet",
+                    "--workspace",
+                    str(ws_dir),
+                    "--auth-helpers",
+                    "AuthGuard::requireAdmin,check_enterprise_role",
+                ])
+            self.assertEqual(rc, 0)
+            parsed = json.loads((ws_dir / "state" / "enterprise-rbac" / "raw_candidates.json").read_text(encoding="utf-8"))
+            self.assertEqual(parsed["summary"]["p3_likely_admin_guarded"], 2)
+            by_hook = {c["hook"]: c for c in parsed["candidates"]}
+            self.assertEqual(by_hook["wp_ajax_ent_sync_ledger"]["guard_resolved_via"], "custom_rbac:AuthGuard::requireAdmin")
+            self.assertEqual(by_hook["POST ent/v1/ledger"]["guard_resolved_via"], "custom_rbac:check_enterprise_role")
+            oop_src = Path(scan_surface.__file__).read_text(encoding="utf-8")
+            oop_block = oop_src[oop_src.index("class OopGuardIndex:") : oop_src.index("def scan_tree(")].strip().splitlines()
+            self.assertLessEqual(len(oop_block), 140, f"OopGuardIndex has {len(oop_block)} lines (> 140 limit)")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

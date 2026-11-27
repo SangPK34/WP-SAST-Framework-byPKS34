@@ -25,6 +25,7 @@
     "p0_unauth_candidates": 3,
     "p1_needs_read": 2,
     "p3_likely_admin_guarded": 2,
+    "cross_file_resolved_guards": 0,
     "handlers_with_sinks": 6,
     "p0_p1_with_hard_sinks": 4,
     "audit_hard_sink_hotspots": 7,
@@ -253,6 +254,7 @@
         ]
       },
       "triage_hint": "P1_OR_P0_NEEDS_READ",
+      "guard_resolved_via": null,
       "bac_alert": null,
       "recommended_skills": [],
       "params_in_window": [],
@@ -288,6 +290,7 @@
         ]
       },
       "triage_hint": "P1_OR_P0_NEEDS_READ",
+      "guard_resolved_via": null,
       "bac_alert": null,
       "recommended_skills": [],
       "params_in_window": [],
@@ -316,6 +319,7 @@
         ]
       },
       "triage_hint": "P0_UNAUTH_CANDIDATE",
+      "guard_resolved_via": null,
       "bac_alert": "NONCE_WITHOUT_CAP_LEAKED: ajax_priv 'wp_ajax_demo_update_settings' reaches ['option_write'] with NO current_user_can(), guarded only by nonce 'demo_booking_nonce' which is obtainable at demo-booking-portal.php:32!",
       "recommended_skills": [
         "skills/hunt-idor-bac/SKILL.md",
@@ -382,6 +386,7 @@
         ]
       },
       "triage_hint": "P3_LIKELY_ADMIN_GUARDED",
+      "guard_resolved_via": null,
       "bac_alert": null,
       "recommended_skills": [
         "skills/hunt-sqli/SKILL.md",
@@ -431,6 +436,7 @@
         ]
       },
       "triage_hint": "P3_LIKELY_ADMIN_GUARDED",
+      "guard_resolved_via": null,
       "bac_alert": null,
       "recommended_skills": [
         "skills/hunt-sqli/SKILL.md",
@@ -486,6 +492,7 @@
         ]
       },
       "triage_hint": "P0_UNAUTH_CANDIDATE",
+      "guard_resolved_via": null,
       "bac_alert": "NONCE_WITHOUT_CAP_LEAKED: ajax_priv 'wp_ajax_demo_bulk_delete_bookings' reaches ['sql_raw'] with NO current_user_can(), guarded only by nonce 'demo_booking_nonce' which is obtainable at demo-booking-portal.php:32!",
       "recommended_skills": [
         "skills/hunt-idor-bac/SKILL.md",
@@ -542,6 +549,7 @@
         ]
       },
       "triage_hint": "P0_UNAUTH_CANDIDATE",
+      "guard_resolved_via": null,
       "bac_alert": "MISSING_CAP_AND_NONCE: rest_route 'GET demo-booking/v1/bookings' reaches sensitive sinks ['sql_raw'] with ZERO current_user_can() capability check and ZERO nonce verification.",
       "recommended_skills": [
         "skills/hunt-idor-bac/SKILL.md",

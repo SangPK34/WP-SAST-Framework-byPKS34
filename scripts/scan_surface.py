@@ -132,6 +132,28 @@ POSITIVE_ELEVATED_NON_SUB_CAP_RE = re.compile(
 FLOW_TERMINATOR_RE = re.compile(
     r"""\b(?:return|wp_die|die|exit|wp_send_json_error|wp_send_json|wp_safe_redirect|wp_redirect|throw)\b"""
 )
+ABORT_TERMINATOR_RE = re.compile(
+    r"""\b(?:wp_die|die|exit|wp_send_json_error|wp_send_json|wp_safe_redirect|wp_redirect|throw)\b"""
+)
+OOP_ADMIN_CAP_NAMES = (
+    "manage_options|administrator|activate_plugins|install_plugins|update_plugins|delete_plugins|"
+    "edit_plugins|edit_theme_options|switch_themes|edit_users|delete_users|create_users|promote_users|"
+    "manage_woocommerce|view_woocommerce_reports|manage_network|manage_sites|edit_others_posts|"
+    "delete_others_posts|edit_pages|edit_others_pages|publish_pages|delete_pages|moderate_comments|"
+    "manage_categories|unfiltered_html"
+)
+OOP_ELEVATED_CAP_RE = re.compile(
+    rf"""\b(?:current_user_can\s*\(\s*['"](?:{OOP_ADMIN_CAP_NAMES})['"]"""
+    rf"""|user_can\s*\(\s*[^,]+,\s*['"](?:{OOP_ADMIN_CAP_NAMES})['"]"""
+    rf"""|is_super_admin\s*\(|wc_rest_check_[a-z0-9_]+_permissions\s*\()"""
+)
+OOP_DEFAULT_ADMIN_CAP_LIT_RE = re.compile(rf"""['"](?:{OOP_ADMIN_CAP_NAMES})['"]""")
+OOP_LOW_CAP_CALL_RE = re.compile(
+    r"""\b(?:current_user_can|user_can)\s*\([^;)]*['"](?:read|read_post|exist|level_0|level_1|subscriber|customer|contributor|edit_posts|delete_posts|edit_post|delete_post)['"]"""
+)
+OOP_CALL_SITE_RE = re.compile(
+    r"""(?:\$(this|[a-zA-Z0-9_]+)(?:\s*->\s*([a-zA-Z0-9_]+))?\s*->\s*([a-zA-Z0-9_]+)|(\\?[a-zA-Z0-9_\\]+)\s*::\s*([a-zA-Z0-9_]+)|(?<![>$:a-zA-Z0-9_\\])([a-zA-Z_][a-zA-Z0-9_]*))\s*\("""
+)
 NONCE_VERIFY_EXTRACT_RE = re.compile(
     r"""\bcheck_(?:ajax|admin)_referer\s*\(\s*(?:['"]([^'"]+)['"]|((?:\\?[A-Za-z_][A-Za-z0-9_\\]*::|(?:self|static)::)[A-Za-z_][A-Za-z0-9_]*|[A-Z][A-Z0-9_]{3,}))"""
     r"""|\bwp_verify_nonce\s*\([^,]+,\s*(?:['"]([^'"]+)['"]|((?:\\?[A-Za-z_][A-Za-z0-9_\\]*::|(?:self|static)::)[A-Za-z_][A-Za-z0-9_]*|[A-Z][A-Z0-9_]{3,}))"""
@@ -1126,7 +1148,7 @@ def parse_rest_route_entries(lines: list[str], idx_1based: int) -> list[dict[str
         if not perm_raw or "__return_true" in perm_raw:
             rest_is_public = True
         elif "function" in perm_raw and "{" in perm_raw:
-            if not STRONG_CAP_RE.search(perm_raw):
+            if not STRONG_CAP_RE.search(perm_raw) and not OOP_ELEVATED_CAP_RE.search(perm_raw):
                 rest_is_public = True
         else:
             perm_cb_name, perm_cb_hint = extract_callback_info(perm_raw)
@@ -1516,6 +1538,146 @@ def _extract_loop_action_array(lines: list[str], idx_1based: int, file_all_lines
     return candidates[:40]
 
 
+class OopGuardIndex:
+    """2-Pass cross-file PHP class inheritance and capability-helper guard summary (max 3 hops)."""
+    _PHP_KW = {"if", "elseif", "while", "for", "foreach", "switch", "return", "array", "isset", "empty", "unset", "function", "catch", "match"}
+
+    def __init__(self, file_lines: dict[str, list[str]], file_spans: dict[str, list[tuple[int, int, str]]], auth_helpers: str | list[str] | tuple[str, ...] | None = None) -> None:
+        self.custom_methods, self.custom_funcs = {}, {}
+        for tok in (t.strip().rstrip("()") for ch in ([auth_helpers] if isinstance(auth_helpers, str) else list(auth_helpers or [])) for t in ch.split(",") if t.strip()):
+            if "::" in tok:
+                c_p, m_p = tok.split("::", 1)
+                self.custom_methods[(c_p.lstrip("\\").split("\\")[-1].strip().lower(), m_p.strip().lower())] = f"{c_p.lstrip(chr(92)).strip()}::{m_p.strip()}"
+            else:
+                self.custom_funcs[tok.lstrip("\\").split("\\")[-1].lower()] = tok
+        self.class_parents: dict[str, list[str]] = {}
+        self.short_map: dict[str, list[str]] = {}
+        self.class_orig, self.file_ns, self.file_uses, self.file_cls_spans, self.guards = {}, {}, {}, {}, {}
+        self._build_pass1(file_lines, file_spans)
+
+    @staticmethod
+    def _rbac(lbl: str, rel: str, ln: int) -> dict[str, Any]:
+        return {"bool": True, "abort": True, "via_kind": "custom_rbac", "label": lbl, "origin_file": rel, "line": ln}
+
+    def _qualify(self, raw_cls: str, rel: str) -> str:
+        clean = re.sub(r"(?:^new\s+|::class$|\(\)$)", "", raw_cls.strip()).strip()
+        if clean.startswith("\\"):
+            return fq if (fq := clean.lstrip("\\").lower()) in self.class_orig else fq.split("\\")[-1]
+        seg0, uses, ns = clean.split("\\")[0].lower(), self.file_uses.get(rel, {}), self.file_ns.get(rel, "")
+        if seg0 in uses:
+            return f"{uses[seg0]}\\{clean.split(chr(92), 1)[1].lower()}" if "\\" in clean else uses[seg0]
+        if ns and f"{ns}\\{clean.lower()}" in self.class_orig:
+            return f"{ns}\\{clean.lower()}"
+        return cands[0] if len(cands := self.short_map.get(clean.split("\\")[-1].lower(), [])) == 1 else clean.split("\\")[-1].lower()
+
+    def lookup(self, cb_name: str | None, cb_hint: str | None, rel: str, line_no: int = 1) -> dict[str, Any] | None:
+        if not cb_name:
+            return None
+        fn_low, hint = cb_name.strip().lower(), (cb_hint or "").strip()
+        encl = ([c_k for c_ln, c_k, _ in self.file_cls_spans.get(rel, []) if c_ln <= line_no] or [""])[-1]
+        short_hint, start_cls = "", ""
+        if hint.lower() == "parent":
+            start_cls = (self.class_parents.get(encl) or [""])[0]
+        elif hint and hint.lower().lstrip("$") in ("this", "self", "static", "__class__"):
+            start_cls = encl
+        elif hint:
+            tail = hint.split("->")[-1].lstrip("$").strip()
+            short_hint = re.sub(r"(?:^new\s+|::class$|\(\)$)", "", tail).lstrip("\\").split("\\")[-1].strip().lower()
+            start_cls = self._qualify(tail, rel)
+        if start_cls or short_hint:
+            frontier, seen = ([start_cls] if start_cls else []), ({start_cls} if start_cls else set())
+            for _ in range(4):
+                for c_key in frontier:
+                    if (lbl := self.custom_methods.get((c_key.split("\\")[-1], fn_low))):
+                        return self._rbac(lbl, rel, line_no)
+                    if (c_key, fn_low) in self.guards:
+                        return self.guards[(c_key, fn_low)]
+                if not (frontier := [p for c_k in frontier for p in self.class_parents.get(c_k, []) if p not in seen]):
+                    break
+                seen.update(frontier)
+            return self._rbac(self.custom_methods[(short_hint, fn_low)], rel, line_no) if short_hint and (short_hint, fn_low) in self.custom_methods else None
+        return self._rbac(self.custom_funcs[fn_low], rel, line_no) if fn_low in self.custom_funcs else self.guards.get(("", fn_low))
+
+    def eval_body(self, rel: str, s_ln: int, fn_lines: list[str], limit_offset: int | None = None, full_fn: bool = False, default_label: str = "") -> dict[str, Any] | None:
+        if not fn_lines:
+            return None
+        fn_txt = "\n".join(fn_lines)
+        allow_var = full_fn and len(fn_lines) <= 65 and bool(OOP_DEFAULT_ADMIN_CAP_LIT_RE.search(fn_txt)) and not OOP_LOW_CAP_CALL_RE.search(fn_txt) and not SUPERGLOBAL_RE.search(fn_txt)
+        in_blk, in_str, in_php, hdoc, opened, depth = False, None, True, None, False, 0
+        pos_guards, unguarded_true, bool_ret = [], False, None
+
+        def _expr_guard(expr: str, ln_no: int) -> dict[str, Any] | None:
+            if OOP_ELEVATED_CAP_RE.search(expr) or (allow_var and re.search(r"\b(?:current_user_can|user_can)\s*\(", expr)):
+                return {"bool": True, "abort": False, "via_kind": "cross_file", "label": default_label, "origin_file": rel, "line": ln_no}
+            for m in OOP_CALL_SITE_RE.finditer(expr):
+                cb, h = (m.group(3), m.group(2) or f"${m.group(1)}") if m.group(3) else ((m.group(5), m.group(4)) if m.group(5) else (m.group(6), None))
+                if cb and (h is not None or cb.lower() not in self._PHP_KW) and (g := self.lookup(cb, h, rel, ln_no)):
+                    return g
+            return None
+
+        for idx0 in range(len(fn_lines) if limit_offset is None else min(len(fn_lines), max(1, limit_offset + 1))):
+            ln_no, raw = s_ln + idx0, fn_lines[idx0]
+            cl, in_blk, in_str, in_php, hdoc = _scan_php_structural_line(raw, in_blk, in_str, in_php, hdoc)
+            cl_rem, raw_ev = (cl.split("{", 1)[1], raw.split("{", 1)[1] if "{" in raw else raw) if (idx0 == 0 and not opened and "{" in cl) else (cl, raw)
+            if idx0 == 0 and not opened and "{" in cl:
+                opened, depth = True, 1
+            d0 = depth
+            if opened and in_php and hdoc is None and raw_ev.strip():
+                win2 = " ".join(s.strip() for s in ([raw_ev] + fn_lines[idx0 + 1 : min(len(fn_lines), idx0 + 3)]))
+                win7 = "\n".join([raw_ev] + fn_lines[idx0 + 1 : min(len(fn_lines), idx0 + 7)])
+                is_neg, g_hit = bool(re.search(r"(?:!\s*|false\s*===\s*|is_wp_error\s*\()", win2)), _expr_guard(win2, ln_no)
+                if d0 == 1 and "if" in cl_rem and is_neg and g_hit and g_hit["bool"]:
+                    if ABORT_TERMINATOR_RE.search(win7) or (not full_fn and FLOW_TERMINATOR_RE.search(win7)):
+                        return {**g_hit, "bool": True, "abort": True}
+                    if full_fn and re.search(r"\breturn\b", win7):
+                        return {**g_hit, "bool": True, "abort": False}
+                elif d0 == 1 and "if" not in cl_rem and "?" not in cl_rem and not cl_rem.lstrip().startswith("return") and (g_ln := _expr_guard(raw_ev, ln_no)) and g_ln["abort"]:
+                    return g_ln
+                elif "if" in cl_rem and not is_neg and g_hit and g_hit["bool"]:
+                    pos_guards.append((d0 + 1, g_hit))
+                if full_fn and re.search(r"\breturn\b", cl_rem):
+                    if re.search(r"\breturn\s+true\b", raw_ev, re.I) and not pos_guards:
+                        unguarded_true = True
+                    elif (rm := re.search(r"\breturn\s+(.+?);", win2)) and not re.search(r"!\s*\(?\s*(?:current_user_can|user_can|is_super_admin|\$|self::|static::|parent::)", rm.group(1)):
+                        parts = [_expr_guard(p, ln_no) for p in re.split(r"\|\||\bor\b", rm.group(1))]
+                        if parts and all(p and p["bool"] for p in parts):
+                            bool_ret = parts[0]
+            for ch in cl_rem:
+                if ch in ("{", "}"):
+                    opened, depth = (True, 1 if not opened else depth + 1) if ch == "{" else (opened, max(0, depth - 1) if opened else 0)
+                    pos_guards = [pg for pg in pos_guards if pg[0] <= depth] if ch == "}" else pos_guards
+        return pos_guards[0][1] if (not full_fn and pos_guards) else (bool_ret if (full_fn and bool_ret and not unguarded_true) else None)
+
+    def _build_pass1(self, file_lines: dict[str, list[str]], file_spans: dict[str, list[tuple[int, int, str]]]) -> None:
+        raw_parents, methods = [], []
+        for rel, lines in file_lines.items():
+            if not is_first_party_file(rel):
+                continue
+            head = "\n".join(lines[:80])
+            ns = m.group(1).strip("\\").lower() if (m := re.search(r"(?m)^\s*namespace\s+([a-zA-Z0-9_\\]+)\s*;", head)) else ""
+            self.file_ns[rel] = ns
+            self.file_uses[rel] = {(um.group(2) or um.group(1).strip("\\").split("\\")[-1]).lower(): um.group(1).strip("\\").lower() for um in re.finditer(r"(?m)^\s*use\s+([a-zA-Z0-9_\\]+)(?:\s+as\s+([a-zA-Z0-9_]+))?\s*;", head)}
+            cls_spans: list[tuple[int, str, str]] = []
+            for idx, line in enumerate(lines, start=1):
+                for cm in (CLASS_DEF_RE.finditer(line) if len(line) <= 2500 else ()):
+                    orig_c, fq_c = cm.group(1), (f"{ns}\\{cm.group(1).lower()}" if ns else cm.group(1).lower())
+                    self.class_orig[fq_c] = orig_c
+                    self.short_map.setdefault(orig_c.lower(), []).append(fq_c)
+                    cls_spans.append((idx, fq_c, orig_c))
+                    if cm.group(2):
+                        raw_parents.append((fq_c, cm.group(2), rel))
+            self.file_cls_spans[rel] = cls_spans
+            for s_ln, e_ln, fn_name in file_spans.get(rel, []):
+                encl = [(c_fq, c_orig) for c_ln, c_fq, c_orig in cls_spans if c_ln <= s_ln]
+                methods.append((rel, encl[-1][0] if encl else "", encl[-1][1] if encl else "", fn_name, s_ln, e_ln))
+        for fq_c, par_raw, rel in raw_parents:
+            self.class_parents.setdefault(fq_c, []).append(self._qualify(par_raw, rel))
+        for _ in range(4):
+            added = sum(1 for rel, cls_fq, cls_orig, fn_name, s_ln, e_ln in methods if (cls_fq, fn_name.lower()) not in self.guards and (g := self.eval_body(rel, s_ln, file_lines[rel][s_ln - 1 : e_ln], full_fn=True, default_label=f"{cls_orig}::{fn_name}" if cls_orig else fn_name)) and not self.guards.update({(cls_fq, fn_name.lower()): g}))
+            if not added:
+                break
+
+
 def scan_tree(
     root: Path,
     diff_prev_ver: str | None = None,
@@ -1523,6 +1685,7 @@ def scan_tree(
     fetch_live_scope: bool = True,
     prev_dir_override: Path | None = None,
     workspace_dir: Path | None = None,
+    auth_helpers: str | list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     php_files: list[Path] = []
     skip_walk_dirs = {
@@ -1652,6 +1815,8 @@ def scan_tree(
                             "line": st_ln,
                             "code": orig_code,
                         })
+
+    oop_guards = OopGuardIndex(file_lines_cache, file_func_spans, auth_helpers=auth_helpers)
 
     def resolve_callback_def(
         reg_file: str,
@@ -1838,6 +2003,8 @@ def scan_tree(
                 fn_slice = lines[max(0, f_start - 1) : min(len(lines), e_span)]
                 if _has_top_level_terminating_admin_guard(fn_slice, st_ln - f_start):
                     continue
+                if oop_guards.eval_body(rel, f_start, fn_slice, limit_offset=st_ln - f_start, full_fn=False):
+                    continue
 
             if matched_cat == "AUDIT_PROTECTED_POST_EXCERPT_OR_RESTRICTION_LEAK":
                 full_fn_window = "\n".join(lines[max(0, f_start - 1) : min(len(lines), e_span)])
@@ -2016,7 +2183,7 @@ def scan_tree(
     seen_hook_keys: set[tuple[str, str, str | None]] = set()
     ep_counter = 0
 
-    all_hook_sites: list[tuple[str, int, str, list[tuple[str, str, str | None, str | None, str | None, bool]]]] = []
+    all_hook_sites: list[tuple[str, int, str, list[tuple[str, str, str | None, str | None, str | None, str | None, str, bool]]]] = []
 
     for rel, lines in file_lines_cache.items():
         if not is_first_party_file(rel):
@@ -2025,7 +2192,7 @@ def scan_tree(
             if len(line) > 2500 or not hook_trigger_re.search(line):
                 continue
 
-            parsed_specs: list[tuple[str, str, str | None, str | None, str | None, bool]] = []
+            parsed_specs: list[tuple[str, str, str | None, str | None, str | None, str | None, str, bool]] = []
             if "register_rest_route" in line:
                 for re_ent in parse_rest_route_entries(lines, idx):
                     parsed_specs.append((
@@ -2034,6 +2201,8 @@ def scan_tree(
                         re_ent["cb_name"],
                         re_ent["cb_hint"],
                         re_ent["perm_cb_name"],
+                        re_ent.get("perm_cb_hint"),
+                        re_ent.get("perm_raw", ""),
                         bool(re_ent["rest_is_public"]),
                     ))
             elif "register_rest_field" in line:
@@ -2045,10 +2214,10 @@ def scan_tree(
                 has_edit_only_ctx = bool(re.search(r"""['"]context['"]\s*=>\s*(?:\[\s*['"]edit['"]\s*\]|array\s*\(\s*['"]edit['"]\s*\))""", rf_stmt))
                 if gcb_m:
                     g_cb, g_hint = extract_callback_info(_read_assoc_value(rf_stmt, gcb_m.end()))
-                    parsed_specs.append(("rest_route", f"rest_field_get:{rf_name}", g_cb, g_hint, None, not has_edit_only_ctx))
+                    parsed_specs.append(("rest_route", f"rest_field_get:{rf_name}", g_cb, g_hint, None, None, "", not has_edit_only_ctx))
                 if ucb_m:
                     u_cb, u_hint = extract_callback_info(_read_assoc_value(rf_stmt, ucb_m.end()))
-                    parsed_specs.append(("rest_route", f"rest_field_update:{rf_name}", u_cb, u_hint, None, True))
+                    parsed_specs.append(("rest_route", f"rest_field_update:{rf_name}", u_cb, u_hint, None, None, "", True))
             elif "register_block_type" in line:
                 blk_stmt = "\n".join(lines[idx - 1 : min(len(lines), idx + 35)])
                 rcb_m = re.search(r"""['"]render_callback['"]\s*=>\s*""", blk_stmt)
@@ -2057,7 +2226,7 @@ def scan_tree(
                     b_cb, b_hint = extract_callback_info(rcb_raw)
                     bn_m = re.search(r"""register_block_type(?:_from_metadata)?\s*\(\s*(['"][^'"]+['"]|\$[a-zA-Z0-9_>-]+)""", blk_stmt)
                     b_name = bn_m.group(1).strip("'\" ") if bn_m else "block"
-                    parsed_specs.append(("shortcode", f"block:{b_name}", b_cb, b_hint, None, False))
+                    parsed_specs.append(("shortcode", f"block:{b_name}", b_cb, b_hint, None, None, "", False))
 
             window_6line = " ".join(s.strip() for s in lines[idx - 1 : min(len(lines), idx + 6)])
             for kind, regex in HOOK_PATTERNS + DYNAMIC_HOOK_PATTERNS:
@@ -2079,17 +2248,17 @@ def scan_tree(
                             cand_methods.insert(0, cb_name)
                         for cmeth in cand_methods:
                             if cmeth in func_index:
-                                parsed_specs.append((base_kind, f"{hook_prefix}{tok}", cmeth, cb_hint or "$this", None, False))
+                                parsed_specs.append((base_kind, f"{hook_prefix}{tok}", cmeth, cb_hint or "$this", None, None, "", False))
                                 unrolled_any = True
                                 break
                     if not unrolled_any:
                         if not cb_name:
                             cb_name = re.sub(r"[^a-zA-Z0-9_]", "", dyn_expr) or None
-                        parsed_specs.append((kind, f"DYNAMIC({dyn_expr[:50]})", cb_name, cb_hint, None, False))
+                        parsed_specs.append((kind, f"DYNAMIC({dyn_expr[:50]})", cb_name, cb_hint, None, None, "", False))
                 else:
                     hook_name = m.group(1)
                     cb_name, cb_hint = extract_callback_info(m.group(2))
-                    parsed_specs.append((kind, hook_name, cb_name, cb_hint, None, False))
+                    parsed_specs.append((kind, hook_name, cb_name, cb_hint, None, None, "", False))
 
             if parsed_specs:
                 all_hook_sites.append((rel, idx, line.strip()[:160], parsed_specs))
@@ -2106,18 +2275,19 @@ def scan_tree(
             continue
         rc_lines = file_lines_cache.get(rc_file, [])
         file_funcs = {fn: s_ln for s_ln, _e_ln, fn in file_func_spans.get(rc_file, [])}
-        c_specs: list[tuple[str, str, str | None, str | None, str | None, bool]] = []
+        c_specs: list[tuple[str, str, str | None, str | None, str | None, str | None, str, bool]] = []
         for verb, m_fn, p_fn in rest_crud_map:
             if m_fn in file_funcs:
-                p_cb = p_fn if p_fn in file_funcs else None
-                c_specs.append(("rest_route", f"{verb} {rc_cls}::{m_fn}", m_fn, rc_cls, p_cb, p_cb is None))
+                has_p_fn = p_fn in file_funcs or oop_guards.lookup(p_fn, rc_cls, rc_file, 1) is not None
+                p_cb = p_fn if has_p_fn else None
+                c_specs.append(("rest_route", f"{verb} {rc_cls}::{m_fn}", m_fn, rc_cls, p_cb, rc_cls if p_cb else None, "", p_cb is None))
         if c_specs:
             ln_cls = file_funcs.get("register_routes", 1)
             code_cls = rc_lines[ln_cls - 1].strip()[:160] if ln_cls <= len(rc_lines) else f"class {rc_cls}"
             all_hook_sites.append((rc_file, ln_cls, code_cls, c_specs))
 
     for rel, idx, reg_code, parsed_specs in all_hook_sites:
-        for kind, hook_name, cb_name, cb_hint, perm_cb_name, rest_is_public in parsed_specs:
+        for kind, hook_name, cb_name, cb_hint, perm_cb_name, perm_cb_hint, perm_raw, rest_is_public in parsed_specs:
             dedup_key = (rel, hook_name, cb_name)
             if dedup_key in seen_hook_keys:
                 continue
@@ -2141,6 +2311,7 @@ def scan_tree(
             has_strong_cap = False
             has_contrib_cap = False
             has_early_admin_cap = False
+            guard_resolved_via: str | None = None
             verified_nonce_actions: list[str] = []
 
             def _record_verified_nonce(m_obj: re.Match[str], src_file: str) -> None:
@@ -2152,31 +2323,56 @@ def scan_tree(
                     for k_n in _normalize_nonce_action_keys(const_v, src_file):
                         verified_nonce_actions.append(k_n)
 
-            if kind == "rest_route" and perm_cb_name and not rest_is_public:
-                p_def = resolve_callback_def(rel, perm_cb_name, cb_hint=cb_hint, prefer_public=False)
-                if p_def:
-                    p_file, p_line, _ = p_def
-                    p_lines = file_lines_cache.get(p_file, [])
-                    p_end = min(len(p_lines), span_lookup.get((p_file, p_line), p_line + 80), p_line + 200)
-                    p_stmts = _build_logical_statements(p_lines, p_line, p_end)
-                    perm_has_strong = False
-                    perm_has_contrib = False
-                    for p_ln, p_st in p_stmts:
-                        p_orig = p_lines[p_ln - 1].strip()[:140] if p_ln <= len(p_lines) else p_st[:140]
-                        if AUTH_CHECK_RE.search(p_st):
-                            auth_found.append({"file": p_file, "line": p_ln, "code": f"[perm_cb {perm_cb_name}()] {p_orig}"})
-                        if STRONG_CAP_RE.search(p_st):
-                            perm_has_strong = True
+            if kind == "rest_route":
+                if perm_cb_name and not rest_is_public:
+                    oop_perm = oop_guards.lookup(perm_cb_name, perm_cb_hint, rel, idx)
+                    if oop_perm and oop_perm["bool"]:
+                        has_strong_cap = True
+                        has_early_admin_cap = True
+                        if oop_perm["via_kind"] == "custom_rbac" or oop_perm["origin_file"] != rel:
+                            guard_resolved_via = f"{oop_perm['via_kind']}:{oop_perm['label']}"
+                        auth_found.append({
+                            "file": oop_perm["origin_file"],
+                            "line": oop_perm["line"],
+                            "code": f"[perm_cb {oop_perm['label']}] resolved via 2-pass guard summary",
+                        })
+                    else:
+                        p_def = resolve_callback_def(rel, perm_cb_name, cb_hint=perm_cb_hint, prefer_public=False)
+                        if p_def:
+                            p_file, p_line, _ = p_def
+                            p_lines = file_lines_cache.get(p_file, [])
+                            p_end = min(len(p_lines), span_lookup.get((p_file, p_line), p_line + 80), p_line + 200)
+                            p_stmts = _build_logical_statements(p_lines, p_line, p_end)
+                            perm_has_strong = False
+                            perm_has_contrib = False
+                            for p_ln, p_st in p_stmts:
+                                p_orig = p_lines[p_ln - 1].strip()[:140] if p_ln <= len(p_lines) else p_st[:140]
+                                if AUTH_CHECK_RE.search(p_st):
+                                    auth_found.append({"file": p_file, "line": p_ln, "code": f"[perm_cb {perm_cb_name}()] {p_orig}"})
+                                if STRONG_CAP_RE.search(p_st) or OOP_ELEVATED_CAP_RE.search(p_st):
+                                    perm_has_strong = True
+                                    has_strong_cap = True
+                                elif CONTRIBUTOR_CAP_RE.search(p_st):
+                                    perm_has_contrib = True
+                                    has_contrib_cap = True
+                                if POSITIVE_ADMIN_CAP_RE.search(p_st) or ADMIN_CAP_RE.search(p_st) or OOP_ELEVATED_CAP_RE.search(p_st):
+                                    has_early_admin_cap = True
+                                for nm_v in NONCE_VERIFY_EXTRACT_RE.finditer(p_st):
+                                    _record_verified_nonce(nm_v, p_file)
+                            if not perm_has_strong and not perm_has_contrib:
+                                rest_is_public = True
+                elif perm_raw and "function" in perm_raw and "{" in perm_raw:
+                    if OOP_ELEVATED_CAP_RE.search(perm_raw) or STRONG_CAP_RE.search(perm_raw):
+                        rest_is_public = False
+                        has_strong_cap = True
+                        has_early_admin_cap = True
+                    else:
+                        clos_guard = oop_guards.eval_body(rel, idx, perm_raw.splitlines(), full_fn=True, default_label="closure")
+                        if clos_guard and clos_guard["bool"]:
+                            rest_is_public = False
                             has_strong_cap = True
-                        elif CONTRIBUTOR_CAP_RE.search(p_st):
-                            perm_has_contrib = True
-                            has_contrib_cap = True
-                        if POSITIVE_ADMIN_CAP_RE.search(p_st) or ADMIN_CAP_RE.search(p_st):
                             has_early_admin_cap = True
-                        for nm_v in NONCE_VERIFY_EXTRACT_RE.finditer(p_st):
-                            _record_verified_nonce(nm_v, p_file)
-                    if not perm_has_strong and not perm_has_contrib:
-                        rest_is_public = True
+                            guard_resolved_via = f"{clos_guard['via_kind']}:{clos_guard['label']}"
 
             if chosen_def:
                 h_file, h_line, h_sig = chosen_def
@@ -2277,6 +2473,27 @@ def scan_tree(
                                 "code": f"[via {cname}()] {c_orig}",
                             })
 
+            if chosen_def and not guard_resolved_via:
+                h_file, h_line, _ = chosen_def
+                h_lines_chk = file_lines_cache.get(h_file, [])
+                h_end_chk = min(len(h_lines_chk), span_lookup.get((h_file, h_line), min(len(h_lines_chk), h_line + 175)), h_line + 450)
+                fn_slice_chk = h_lines_chk[h_line - 1 : h_end_chk]
+                direct_sink_lns = [s["line"] for s in sinks_found if s["file"] == h_file]
+                lim_off = (max(direct_sink_lns) - h_line) if direct_sink_lns else (len(fn_slice_chk) - 1)
+                h_guard = oop_guards.eval_body(h_file, h_line, fn_slice_chk, limit_offset=lim_off, full_fn=False)
+                if h_guard and (h_guard["abort"] or h_guard["bool"]):
+                    has_strong_cap = True
+                    has_early_admin_cap = True
+                    if kind == "rest_route" and h_guard["abort"]:
+                        rest_is_public = False
+                    if h_guard["via_kind"] == "custom_rbac" or h_guard["origin_file"] != h_file:
+                        guard_resolved_via = f"{h_guard['via_kind']}:{h_guard['label']}"
+                        auth_found.append({
+                            "file": h_guard["origin_file"],
+                            "line": h_guard["line"],
+                            "code": f"[guard_summary {h_guard['label']}] resolved via 2-pass OOP index",
+                        })
+
             sink_types_set = {s["type"].replace("_2hop", "") for s in sinks_found}
             sensitive_sinks_here = sorted(sink_types_set & SENSITIVE_BAC_SINK_TYPES)
             bac_alert: str | None = None
@@ -2369,6 +2586,7 @@ def scan_tree(
                 "callback_name": cb_name,
                 "handler": handler_info,
                 "triage_hint": triage_hint,
+                "guard_resolved_via": guard_resolved_via,
                 "bac_alert": bac_alert,
                 "recommended_skills": rec_skills,
                 "params_in_window": params_found,
@@ -2572,6 +2790,7 @@ def scan_tree(
         "p0_unauth_candidates": sum(1 for h in raw_hooks if h["triage_hint"] == "P0_UNAUTH_CANDIDATE"),
         "p1_needs_read": sum(1 for h in raw_hooks if h["triage_hint"] == "P1_OR_P0_NEEDS_READ"),
         "p3_likely_admin_guarded": sum(1 for h in raw_hooks if h["triage_hint"] == "P3_LIKELY_ADMIN_GUARDED"),
+        "cross_file_resolved_guards": sum(1 for h in raw_hooks if h.get("guard_resolved_via")),
         "handlers_with_sinks": sum(1 for h in raw_hooks if h["sinks_in_window"]),
         "p0_p1_with_hard_sinks": p0_with_hard_sinks,
         "audit_hard_sink_hotspots": total_raw_hotspots,
@@ -2620,7 +2839,7 @@ def print_scan_report(result: dict[str, Any], slug: str, out_display: str, quiet
     print(f"PHP files: {s['total_php_files']} | Hooks: {s['total_hooks_found']} | Nonces: {s['total_nonce_sources']} (frontend obtainable={s['frontend_obtainable_nonces_count']})")
     print(f"  -> P0 (unauth / BAC):      {s['p0_unauth_candidates']}")
     print(f"  -> P1 (needs read):        {s['p1_needs_read']}")
-    print(f"  -> P3 (admin guarded):     {s['p3_likely_admin_guarded']}")
+    print(f"  -> P3 (admin guarded):     {s['p3_likely_admin_guarded']} (cross-file/RBAC={s.get('cross_file_resolved_guards', 0)})")
     print(f"  -> BAC / Nonce Alerts:     {s['bac_alerts_count']}")
     print(f"  -> Handlers w/ sinks:      {s['handlers_with_sinks']}")
     print(f"  -> P0/P1 w/ HARD sinks:    {s['p0_p1_with_hard_sinks']}")
@@ -2693,6 +2912,11 @@ def main() -> int:
         help="Run strictly offline without querying WordPress.org metadata or downloading archives.",
     )
     parser.add_argument(
+        "--auth-helpers",
+        default=None,
+        help="Comma-separated custom RBAC guards (e.g. AuthGuard::requireAdmin,check_enterprise_role).",
+    )
+    parser.add_argument(
         "--quiet",
         action="store_true",
         help="Write raw_candidates.json and print a compact single-line SAST summary.",
@@ -2716,6 +2940,7 @@ def main() -> int:
         fetch_live_scope=not args.offline,
         prev_dir_override=prev_dir_override,
         workspace_dir=workspace_dir,
+        auth_helpers=args.auth_helpers,
     )
     out_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
 

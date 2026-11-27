@@ -160,6 +160,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         fetch_live_scope=not args.offline,
         prev_dir_override=prev_dir_override,
         workspace_dir=workspace_dir,
+        auth_helpers=args.auth_helpers,
     )
     out_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
     scan_surface.print_scan_report(result, slug, _format_display_path(out_path), quiet=args.quiet)
@@ -281,6 +282,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--diff-prev", nargs="?", const="auto", default=None, help="Compare against previous version (auto-detect from changelog or pass version).")
     p_scan.add_argument("--prev-dir", help="Explicit directory containing previous plugin version for --diff-prev.")
     p_scan.add_argument("--offline", "--no-scope-check", dest="offline", action="store_true", help="Run strictly offline without network metadata/diff requests.")
+    p_scan.add_argument("--auth-helpers", default=None, help="Comma-separated enterprise RBAC guard helpers (e.g. AuthGuard::requireAdmin,check_enterprise_role).")
     p_scan.add_argument("--out", help="Custom output JSON path (default: <workspace>/state/<slug>/raw_candidates.json).")
     p_scan.add_argument("-q", "--quiet", action="store_true", help="Print compact single-line summary.")
     p_scan.set_defaults(func=cmd_scan)
