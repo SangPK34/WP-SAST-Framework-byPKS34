@@ -13,11 +13,44 @@
 
 ## Background & Real-World Track Record
 
-This repository is a **sanitized open-source release** extracted from an internal security auditing toolkit—which is why the public Git history starts cleanly at `v1.0` after removing local plugin mirrors, private triage state, and embargoed vendor advisories.
-
-The scanner rules, 2-pass OOP guard resolver, nonce-exposure correlator, cross-version diffing workflow, and false-positive filters (`FP-01` through `FP-08`) were refined across hundreds of live WordPress plugin audits, contributing to a **[Top #13 Security Researcher](https://patchstack.com/database/researchers/c1b89b9b-5710-4382-9bde-4ff99ac43980)** ranking on the Patchstack Leaderboard (**Nov 2026 — 341.99 XP, 31 validated vulnerability reports**, including widely deployed plugins with **1,000,000+ active installations**).
+The scanner rules, 2-pass OOP guard resolver, nonce-exposure correlator, cross-version diffing workflow, and false-positive filters (`FP-01` through `FP-08`) were refined across dozens of live WordPress plugin audits, contributing to a **[Top #13 Security Researcher](https://patchstack.com/database/researchers/c1b89b9b-5710-4382-9bde-4ff99ac43980)** ranking on the Patchstack Leaderboard (**Nov 2026 — 352.14 XP, 33 validated vulnerability reports**, including widely deployed plugins with **1,000,000+ active installations**).
 
 In strict compliance with **Responsible Disclosure**, vulnerability reports awaiting vendor patches or public disclosure windows are excluded from this repository. Reviewers can independently verify the research record on the public [Patchstack Researcher Profile](https://patchstack.com/database/researchers/c1b89b9b-5710-4382-9bde-4ff99ac43980), which links bi-directionally back to GitHub (`SangPK34`).
+
+### 📊 Patchstack Evidence — Top #13 Worldwide (Nov 2026)
+
+<table>
+<tr>
+<td width="50%" align="center">
+<strong>🏆 Global Leaderboard — #13</strong><br/>
+<a href="https://patchstack.com/database/leaderboard/november-2026">
+<img src="docs/evidence/patchstack-leaderboard.jpg" alt="Patchstack Leaderboard Nov 2026"/>
+</a><br/>
+<sub>33 reports · among top researchers from US, GB, ID, KR, TH, PL, FR, ZA, AE</sub>
+</td>
+<td width="50%" align="center">
+<strong>👤 Researcher Profile — 352.14 XP</strong><br/>
+<a href="https://patchstack.com/database/researchers/c1b89b9b-5710-4382-9bde-4ff99ac43980">
+<img src="docs/evidence/patchstack-profile.png" alt="Patchstack Researcher Profile"/>
+</a><br/>
+<sub>Published vulns in Spectra (43.47 AXP), Advanced Form Integration (9.8), Masteriyo-LMS, and more</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center">
+<strong>🔴 CVE-2026-125769 — Privilege Escalation (9.8)</strong><br/>
+<a href="https://vdp.patchstack.com/researchers/reports/a67a331b-18ea-4322-8be0-6457a891dfa2/preview">
+<img src="docs/evidence/cve-2026-125769.png" alt="CVE-2026-125769 Disclosure Details"/>
+</a><br/>
+<sub>Incomplete patch bypass · Unauthenticated · OWASP A1: Broken Access Control</sub>
+</td>
+<td width="50%" align="center">
+<strong>📋 Vulnerability Reports (30+)</strong><br/>
+<img src="docs/evidence/patchstack-reports.png" alt="Patchstack Vulnerability Reports"/><br/>
+<sub>XSS · BAC · LFI (9.8) · SQLi (8.5) · PHP Object Injection (9.8) · Privilege Escalation</sub>
+</td>
+</tr>
+</table>
 
 ---
 
