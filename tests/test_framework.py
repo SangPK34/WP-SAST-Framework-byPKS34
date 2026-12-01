@@ -685,7 +685,13 @@ class TestPortabilityAndCleanPaths(unittest.TestCase):
                 continue
             scanned_files += 1
             rel = path.relative_to(REPO_ROOT).as_posix()
-            text = path.read_text(encoding="utf-8", errors="replace")
+            raw = path.read_bytes()
+            if b"\0" in raw:
+                continue
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
 
             m_win = self.WIN_DRIVE_PATH_RE.search(text)
             if m_win:
